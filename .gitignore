@@ -1,0 +1,139 @@
+# ==================================================
+# Unity Generated Files
+# ==================================================
+/[Ll]ibrary/
+/[Tt]emp/
+/[Oo]bj/
+/[Ll]ogs/
+/[Bb]uild/
+/[Bb]uilds/
+/[Uu]ser[Ss]ettings/
+/[Mm]emoryCaptures/
+/[Rr]ecordings/
+/[Ee]xported[Oo]bj/
+
+# ==================================================
+# IDE - Visual Studio / Rider / VS Code
+# ==================================================
+.vs/
+.idea/
+.gradle/
+.consulo/
+
+*.csproj
+*.unityproj
+*.sln
+*.slnx
+*.suo
+*.user
+*.userprefs
+*.pidb
+*.booproj
+*.svd
+*.opendb
+*.VC.db
+*.DotSettings.user
+
+# VS Code - Preserve shared configurations
+.vscode/*
+!.vscode/settings.json
+!.vscode/extensions.json
+!.vscode/launch.json
+!.vscode/tasks.json
+
+*.code-workspace
+
+# ==================================================
+# Unity Debug / Crash Files
+# ==================================================
+*.pidb.meta
+*.pdb.meta
+*.mdb.meta
+sysinfo.txt
+crashlytics-build.properties
+mono_crash.*
+*.stackdump
+
+# ==================================================
+# Build Outputs
+# ==================================================
+*.apk
+*.aab
+*.app
+*.unitypackage
+*.ipa
+*.xcodeproj
+*.xcworkspace
+
+# ==================================================
+# Unity Addressables
+# ==================================================
+/ServerData/
+/Assets/StreamingAssets/aa/
+/Assets/StreamingAssets/aa.meta
+/Assets/AddressableAssetsData/*/*.bin*
+
+# ==================================================
+# Unity Asset Store Tools
+# ==================================================
+/Assets/AssetStoreTools/
+/Assets/AssetStoreTools.meta
+
+# ==================================================
+# Operating System
+# ==================================================
+.DS_Store
+.AppleDouble
+.LSOverride
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+$RECYCLE.BIN/
+
+# ==================================================
+# Temporary / Backup Files
+# ==================================================
+*.tmp
+*.temp
+*.bak
+*.backup
+*.swp
+*.swo
+*~
+
+# ==================================================
+# Python Tooling
+# ==================================================
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# ==================================================
+# Node.js Tooling
+# ==================================================
+node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# ==================================================
+# Environment Variables & Secrets
+# ==================================================
+.env
+.env.*
+!.env.example
+*.keystore
+*.jks
+
+# ==================================================
+# AI Development Tools - Local Settings
+# ==================================================
+.claude/settings.local.json
+CLAUDE.local.md
+.codex/auth.json
+.cursor/mcp.json
+.mcp.local.json
