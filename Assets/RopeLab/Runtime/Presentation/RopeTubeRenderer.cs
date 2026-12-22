@@ -1,0 +1,125 @@
+using Unity.Collections;
+using Unity.Mathematics;
+using UnityEngine;
+
+namespace Forest.Ropes
+{
+    [RequireComponent(typeof(MeshFilter), typeof(MeshRenderer))]
+    public sealed class RopeTubeRenderer : MonoBehaviour
+    {
+        [Range(4,24)] public int sides = 12;
+        [Min(.001f)] public float repeatLength = .06f;
+        Mesh mesh;
+        Vector3[] vertices, normals;
+        Vector2[] uv, circle;
+        float[] distances;
+        int[] indices;
+        int rings, edges, paths;
+        Vector3 initialNormal = Vector3.up;
+
+        // For a closed curve the caller supplies unique points and the normal of its reference plane.
+        // Duplicate the first ring for the UV seam, using the same tangent and frame on both sides.
+        public void Render(NativeArray<float3> positions, float radius, float restLength, Vector3 loopAxis = default,
+            int pathCount = 1)
+        {
+            bool closed = loopAxis.sqrMagnitude > 1e-8f;
+            if (pathCount < 1 || positions.Length % pathCount != 0)
+                throw new System.ArgumentException("Tube paths need an equal number of samples.");
+            int count = positions.Length / pathCount;
+            if (count < (closed ? 3 : 2)) return;
+            int required = closed ? count + 1 : count;
+            if (!mesh || rings != required || edges != sides || paths != pathCount) Allocate(required,pathCount);
+            float repeats = restLength / Mathf.Max(.001f,repeatLength);
+            if (closed) repeats = Mathf.Max(1, Mathf.Round(repeats));
+            var inv = transform.worldToLocalMatrix;
+            var nrm = transform.localToWorldMatrix.transpose;
+            Vector3 normal = initialNormal, previous = Vector3.right;
+            // Each turn owns a separate seam. No triangle joins adjacent turns in the same mesh.
+            for (int path = 0; path < paths; path++)
+            for (int i = 0; i < rings; i++)
+            {
+                int start = path * count;
+                // Spacing varies sharply at the bend into a binding. Keep the twist density
+                // uniform around each closed path while retaining integral repeats at its seam.
+                if (closed && i == 0)
+                    for (int k = 1; k < rings; k++)
+                        distances[k] = distances[k-1] + math.distance(positions[start+k-1],positions[start+k%count]);
+                float v = closed ? distances[i] / Mathf.Max(1e-6f,distances[rings-1]) : (float)i/(rings-1);
+                Vector3 p = positions[start + i % count];
+                int next = closed ? (i+1)%count : Mathf.Min(i+1,count-1);
+                int prior = closed ? (i+count-1)%count : Mathf.Max(i-1,0);
+                Vector3 tangent = positions[start+next] - positions[start+prior];
+                tangent = tangent.sqrMagnitude < 1e-10f ? previous : tangent.normalized;
+                if (closed) normal = loopAxis;
+                else if (i != 0 && Vector3.Dot(previous,tangent) > -.9999f)
+                    normal = Quaternion.FromToRotation(previous, tangent) * normal;
+                normal = Vector3.ProjectOnPlane(normal, tangent);
+                if (normal.sqrMagnitude < 1e-8f)
+                    normal = Vector3.Cross(tangent, Mathf.Abs(tangent.y) < .9f ? Vector3.up : Vector3.right);
+                normal.Normalize();
+                if (i == 0) initialNormal = normal;
+                previous = tangent;
+                Vector3 bitangent = Vector3.Cross(tangent,normal);
+                for (int j = 0; j <= edges; j++)
+                {
+                    int k = (path*rings+i) * (edges+1) + j;
+                    Vector3 radial = circle[j].x * normal + circle[j].y * bitangent;
+                    vertices[k] = inv.MultiplyPoint3x4(p + radius * radial);
+                    normals[k] = nrm.MultiplyVector(radial).normalized;
+                    uv[k] = new Vector2((float)j / edges, v*repeats);
+                }
+            }
+            mesh.vertices = vertices;
+            mesh.normals = normals;
+            mesh.uv = uv;
+            if (mesh.subMeshCount == 0 || mesh.GetIndexCount(0) == 0) mesh.triangles = indices;
+            mesh.RecalculateBounds();
+        }
+
+        void Allocate(int count, int pathCount)
+        {
+            if (!mesh)
+            {
+                mesh = new Mesh { name = "Rope • Live tube" };
+                mesh.MarkDynamic();
+                GetComponent<MeshFilter>().sharedMesh = mesh;
+            }
+            mesh.Clear();
+            rings = count;
+            paths = pathCount;
+            edges = Mathf.Clamp(sides,4,24);
+            vertices = new Vector3[paths * rings * (edges+1)];
+            mesh.indexFormat = vertices.Length > 65535 ? UnityEngine.Rendering.IndexFormat.UInt32 : UnityEngine.Rendering.IndexFormat.UInt16;
+            normals = new Vector3[vertices.Length];
+            uv = new Vector2[vertices.Length];
+            circle = new Vector2[edges+1];
+            distances = new float[rings];
+            indices = new int[paths*(rings-1)*edges*6];
+            for (int j = 0; j <= edges; j++)
+            {
+                float a = j * (2*Mathf.PI / edges);
+                circle[j] = new Vector2(Mathf.Cos(a), Mathf.Sin(a));
+            }
+            int k = 0;
+            for (int path = 0; path < paths; path++)
+            for (int i = 0; i < rings-1; i++)
+            for (int j = 0; j < edges; j++)
+            {
+                int a = (path*rings+i)*(edges+1)+j, b = a+edges+1;
+                indices[k++] = a; indices[k++] = a+1; indices[k++] = b;
+                indices[k++] = a+1; indices[k++] = b+1; indices[k++] = b;
+            }
+        }
+
+        public void Clear()
+        {
+            if (mesh) mesh.Clear();
+            rings = 0;
+        }
+
+        void OnDestroy()
+        {
+            if (mesh) Destroy(mesh);
+        }
+    }
+}

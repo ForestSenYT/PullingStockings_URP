@@ -1,0 +1,511 @@
+#if UNITY_EDITOR
+using System.Collections;
+using System.Linq;
+using Forest.Ropes;
+using NUnit.Framework;
+using UnityEditor;
+using UnityEditor.SceneManagement;
+using UnityEngine;
+using UnityEngine.SceneManagement;
+using UnityEngine.TestTools;
+using UnityEngine.UI;
+
+namespace Forest.RopeLab.Tests
+{
+    public sealed class GirlLegTests
+    {
+        const string Menu = "Tools/Rope Lab/Girl_P 腿部测试";
+        const string LoopMenu = "Tools/Rope Lab/Girl_P 单圈压痕";
+        const string PairMenu = "Tools/Rope Lab/Girl_P 双腿多圈";
+
+        [UnityTest]
+        public IEnumerator PairedWrapFollowsBothLegsAndClosesEveryTurn()
+        {
+            yield return EditorSceneManager.LoadSceneInPlayMode("Assets/Scene/Girl_P.unity",
+                new LoadSceneParameters(LoadSceneMode.Single));
+            yield return null;
+            yield return null;
+            var views = new SerializedObject(GameObject.Find("Camera View UI").GetComponent("StockingCameraViewSwitcher"));
+            var pull = (Component)views.FindProperty("pulls").GetArrayElementAtIndex(0).objectReferenceValue;
+            var host = new SerializedObject(pull);
+            var cloth = pull.GetComponent<SkinnedMeshRenderer>();
+            var body = (SkinnedMeshRenderer)host.FindProperty("legRenderer").objectReferenceValue;
+            var camera = (Camera)host.FindProperty("interactionCamera").objectReferenceValue;
+            var originalBody = body.sharedMesh;
+            var originalCloth = cloth.sharedMesh;
+            bool input = host.FindProperty("enableMouseInput").boolValue;
+            float capture = Time.captureDeltaTime;
+            Time.captureDeltaTime = 1f/60;
+            try
+            {
+                Assert.IsTrue(EditorApplication.ExecuteMenuItem(PairMenu));
+                var loop = Object.FindAnyObjectByType<LegRopeLoop>();
+                Assert.IsTrue(loop && loop.Paired);
+                for (int view = 0; view < 2; view++)
+                {
+                    if (view == 1) ((Button)views.FindProperty("secondButton").objectReferenceValue).onClick.Invoke();
+                    for (int f = 0; f < 75; f++) yield return null;
+                    Assert.IsTrue(loop.Ready);
+                    Assert.AreEqual(originalBody.blendShapeCount+1,body.sharedMesh.blendShapeCount);
+                    Assert.AreEqual(originalCloth.blendShapeCount+1,cloth.sharedMesh.blendShapeCount);
+                    var band = loop.GetComponent<RopeTubeRenderer>();
+                    var cinch = loop.transform.GetChild(0).GetComponent<RopeTubeRenderer>();
+                    CheckTurns(band,7);
+                    CheckTurns(cinch,3);
+                    var viewport = camera.WorldToViewportPoint(cinch.GetComponent<MeshRenderer>().bounds.center);
+                    Assert.That(viewport.x,Is.InRange(0f,1f));
+                    Assert.That(viewport.y,Is.InRange(0f,1f));
+                    Assert.Greater(viewport.z,0);
+                    CheckBothSides(band,cloth,body);
+                    Assert.Greater(loop.Contacts,0);
+                    CheckStrandDrag(loop,band,camera);
+                    CheckBindingDrag(loop,cinch,camera);
+
+                    var animator = pull.GetComponentInParent<Animator>();
+                    var hip = animator.GetBoneTransform(HumanBodyBones.LeftUpperLeg);
+                    var knee = animator.GetBoneTransform(HumanBodyBones.LeftLowerLeg);
+                    var foot = animator.GetBoneTransform(HumanBodyBones.LeftFoot);
+                    float thighLength = Vector3.Distance(hip.position,knee.position);
+                    float shinLength = Vector3.Distance(knee.position,foot.position);
+                    float initial = loop.ActualSpan;
+                    loop.testMotion = true;
+                    for (int f = 0; f < 48; f++) yield return null;
+                    float limited = loop.ActualSpan;
+                    TestContext.WriteLine($"View {view}: requested={loop.RequestedSpan:F4}, limited={limited:F4} m");
+                    Assert.Greater(loop.RequestedSpan-limited,.020f);
+                    Assert.Less(Mathf.Abs(initial-limited),.004f);
+                    Assert.AreEqual(thighLength,Vector3.Distance(hip.position,knee.position),.0001f);
+                    Assert.AreEqual(shinLength,Vector3.Distance(knee.position,foot.position),.0001f);
+                    CheckBothSides(band,cloth,body);
+                    loop.released = true;
+                    for (int f = 0; f < 65; f++) yield return null;
+                    TestContext.WriteLine($"View {view}: released={loop.ActualSpan:F4} m");
+                    Assert.AreEqual(loop.RequestedSpan,loop.ActualSpan,.0001f);
+                    Assert.Greater(loop.ActualSpan-limited,.020f);
+                    loop.RestorePose();
+                    var unmodified = hip.localRotation;
+                    var ankle = foot.localRotation;
+                    for (int f = 0; f < 10; f++) loop.Advance(1f/60);
+                    Assert.Greater(Quaternion.Angle(unmodified,hip.localRotation),1);
+                    loop.RestorePose();
+                    Assert.Less(Quaternion.Angle(unmodified,hip.localRotation),.08f);
+                    Assert.Less(Quaternion.Angle(ankle,foot.localRotation),.08f);
+                    loop.released = loop.testMotion = false;
+                    for (int f = 0; f < 55; f++) yield return null;
+                }
+                loop.released = loop.hideRope = true;
+                for (int i = 0; i < 65; i++) yield return null;
+                Assert.IsTrue(loop.GetComponentsInChildren<MeshRenderer>().All(r => !r.enabled));
+                Assert.Less(cloth.GetBlendShapeWeight(originalCloth.blendShapeCount),.3f);
+                Assert.IsTrue(EditorApplication.ExecuteMenuItem(LoopMenu));
+                yield return null;
+                Assert.IsFalse(Object.FindAnyObjectByType<LegRopeLoop>().Paired);
+                Assert.IsTrue(EditorApplication.ExecuteMenuItem(LoopMenu));
+                yield return null;
+                Assert.AreSame(originalBody,body.sharedMesh);
+                Assert.AreSame(originalCloth,cloth.sharedMesh);
+                host.Update();
+                Assert.AreEqual(input,host.FindProperty("enableMouseInput").boolValue);
+            }
+            finally
+            {
+                Time.captureDeltaTime = capture;
+                var active = Object.FindAnyObjectByType<LegRopeLoop>();
+                if (active) EditorApplication.ExecuteMenuItem(active.Paired ? PairMenu : LoopMenu);
+            }
+        }
+
+        static void CheckStrandDrag(LegRopeLoop loop, RopeTubeRenderer band, Camera camera)
+        {
+            var mesh = band.GetComponent<MeshFilter>().sharedMesh;
+            var before = mesh.vertices;
+            int block = before.Length/7, stride = band.sides+1;
+            Vector3 Center(Vector3[] vertices, int i) => band.transform.TransformPoint(
+                (vertices[i]+vertices[i+band.sides/2])*.5f);
+            int front = 2*block;
+            for (int i = front+stride; i < 3*block; i += stride)
+                if (camera.WorldToScreenPoint(Center(before,i)).z < camera.WorldToScreenPoint(Center(before,front)).z)
+                    front = i;
+            Vector2 start = camera.WorldToScreenPoint(Center(before,front));
+            Assert.IsTrue(loop.TryGrab(camera,start));
+            loop.Drag(camera.WorldToScreenPoint(Center(before,front)+loop.Axis*.015f));
+            for (int i = 0; i < 20; i++) loop.Advance(1f/60);
+            var after = mesh.vertices;
+            float move = Vector3.Dot(Center(after,front+block)-Center(before,front+block),loop.Axis);
+            TestContext.WriteLine($"Drag: neighbouring row moved {move*1000:F2} mm");
+            Assert.Greater(move,.0005f);
+            loop.Release();
+            Assert.IsFalse(loop.Dragging);
+        }
+
+        static void CheckBindingDrag(LegRopeLoop loop, RopeTubeRenderer cinch, Camera camera)
+        {
+            var mesh = cinch.GetComponent<MeshFilter>().sharedMesh;
+            var before = mesh.vertices;
+            int block = before.Length/3, stride = cinch.sides+1;
+            Vector3 Center(Vector3[] vertices, int i) => cinch.transform.TransformPoint(
+                (vertices[i]+vertices[i+cinch.sides/2])*.5f);
+            // Pick the midpoint of the front straight segment of the first binding.
+            Vector3 front = default;
+            float depth = float.PositiveInfinity;
+            for (int i = 0; i < block-stride; i += stride)
+            {
+                Vector3 a = Center(before,i), b = Center(before,i+stride);
+                if (Vector3.Distance(a,b) < .02f) continue;
+                Vector3 p = (a+b)*.5f;
+                float z = camera.WorldToScreenPoint(p).z;
+                if (z >= depth) continue;
+                front = p;
+                depth = z;
+            }
+            Vector3 across = (Center(before,block)-Center(before,0)).normalized;
+            Assert.IsTrue(loop.TryGrab(camera,camera.WorldToScreenPoint(front)));
+            loop.Drag(camera.WorldToScreenPoint(front+across*.015f));
+            for (int i = 0; i < 20; i++) loop.Advance(1f/60);
+            float move = Vector3.Dot(Center(mesh.vertices,block)-Center(before,block),across);
+            TestContext.WriteLine($"Drag: neighbouring binding moved {move*1000:F2} mm");
+            Assert.Greater(move,.0005f);
+            loop.Release();
+        }
+
+        static void CheckTurns(RopeTubeRenderer tube, int turns)
+        {
+            var mesh = tube.GetComponent<MeshFilter>().sharedMesh;
+            var v = mesh.vertices;
+            var uv = mesh.uv;
+            int stride = tube.sides+1, block = v.Length/turns;
+            Assert.AreEqual(0,v.Length%(turns*stride));
+            Assert.AreEqual(turns*(block/stride-1)*tube.sides*6,mesh.triangles.Length);
+            Vector3 Center(int i) => (v[i]+v[i+tube.sides/2])*.5f;
+            for (int i = 0; i < turns; i++)
+            {
+                int first = i*block, last = first+block-stride;
+                for (int j = 0; j < stride; j++)
+                    Assert.Less(Vector3.Distance(v[first+j],v[last+j]),1e-6f);
+                Assert.AreEqual(Mathf.Round(uv[last].y),uv[last].y,.0001f);
+                float min = float.PositiveInfinity, max = 0;
+                for (int k = first; k < last; k += stride)
+                {
+                    float density = (uv[k+stride].y-uv[k].y)/Vector3.Distance(Center(k),Center(k+stride));
+                    min = Mathf.Min(min,density);
+                    max = Mathf.Max(max,density);
+                }
+                Assert.Greater(min,0);
+                Assert.Less(max/min,1.01f);
+            }
+        }
+
+        static void CheckBothSides(RopeTubeRenderer tube, SkinnedMeshRenderer cloth, SkinnedMeshRenderer body)
+        {
+            var v = tube.GetComponent<MeshFilter>().sharedMesh.vertices;
+            int stride = tube.sides+1, samples = v.Length/stride/7-1;
+            var surface = BakeCollider(cloth);
+            var skin = BakeCollider(body);
+            try
+            {
+                float error = 0, gap = float.PositiveInfinity, spacing = float.PositiveInfinity;
+                int contacts = 0;
+                Vector3 Center(int i) => tube.transform.TransformPoint((v[i]+v[i+tube.sides/2])*.5f);
+                for (int row = 0; row < 7; row++)
+                for (int half = 0; half < 2; half++)
+                {
+                    int touches = 0;
+                    for (int k = 0; k < samples/2; k++)
+                    {
+                        int index = (row*(samples+1)+half*samples/2+k)*stride;
+                        Vector3 center = Center(index);
+                        if (row > 0) spacing = Mathf.Min(spacing,Vector3.Distance(center,Center(index-(samples+1)*stride)));
+                        Vector3 inner = tube.transform.TransformPoint(v[index+3*tube.sides/4]);
+                        var ray = new Ray(center,inner-center);
+                        float radius = Vector3.Distance(inner,center);
+                        if (!surface.Raycast(ray,out var hit,radius+.0015f)) continue;
+                        error = Mathf.Max(error,radius-hit.distance);
+                        Assert.IsTrue(skin.Raycast(ray,out var under,.03f));
+                        gap = Mathf.Min(gap,under.distance-hit.distance);
+                        touches++;
+                    }
+                    Assert.Greater(touches,samples/4,$"Row {row}, side {half}");
+                    contacts += touches;
+                }
+                TestContext.WriteLine($"Pair: {contacts}/{7*samples} contacts, overlap={error*1000:F2} mm, gap={gap*1000:F2} mm, spacing={spacing*1000:F2} mm");
+                Assert.Greater(gap,0);
+                Assert.Less(error,.0015f);
+                Assert.Greater(spacing,.005f);
+            }
+            finally
+            {
+                Object.Destroy(surface.sharedMesh);
+                Object.Destroy(surface.gameObject);
+                Object.Destroy(skin.sharedMesh);
+                Object.Destroy(skin.gameObject);
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator SingleLoopCompressesBothLayersAndRestores()
+        {
+            yield return EditorSceneManager.LoadSceneInPlayMode("Assets/Scene/Girl_P.unity",
+                new LoadSceneParameters(LoadSceneMode.Single));
+            yield return null;
+            yield return null;
+            var views = new SerializedObject(GameObject.Find("Camera View UI").GetComponent("StockingCameraViewSwitcher"));
+            var pull = (Component)views.FindProperty("pulls").GetArrayElementAtIndex(0).objectReferenceValue;
+            var host = new SerializedObject(pull);
+            var cloth = pull.GetComponent<SkinnedMeshRenderer>();
+            var body = (SkinnedMeshRenderer)host.FindProperty("legRenderer").objectReferenceValue;
+            var camera = (Camera)host.FindProperty("interactionCamera").objectReferenceValue;
+            var originalCloth = cloth.sharedMesh;
+            var originalBody = body.sharedMesh;
+            bool input = host.FindProperty("enableMouseInput").boolValue;
+            float capture = Time.captureDeltaTime;
+            Time.captureDeltaTime = 1f/60;
+            try
+            {
+                Assert.IsTrue(EditorApplication.ExecuteMenuItem(LoopMenu));
+                var loop = Object.FindAnyObjectByType<LegRopeLoop>();
+                Assert.IsNotNull(loop);
+                host.Update();
+                Assert.IsFalse(host.FindProperty("enableMouseInput").boolValue);
+                for (int i = 0; i < 4; i++)
+                {
+                    if (i == 2) ((Button)views.FindProperty("secondButton").objectReferenceValue).onClick.Invoke();
+                    loop.rightLeg = i%2 == 1;
+                    for (int frame = 0; frame < 55; frame++) yield return null;
+                    Assert.IsTrue(loop.Ready);
+                    Assert.AreEqual(loop.tightness,loop.Pressure,.001f);
+                    Assert.AreEqual(originalBody.blendShapeCount+1,body.sharedMesh.blendShapeCount);
+                    Assert.AreEqual(originalCloth.blendShapeCount+1,cloth.sharedMesh.blendShapeCount);
+                    CheckIndent(body,loop,false);
+                    CheckIndent(cloth,loop,true);
+                    CheckLoopContact(cloth,body,loop);
+                    var tie = loop.transform.GetChild(0).GetComponent<MeshRenderer>();
+                    var viewport = camera.WorldToViewportPoint(tie.bounds.center);
+                    Assert.That(viewport.x,Is.InRange(0f,1f));
+                    Assert.That(viewport.y,Is.InRange(0f,1f));
+                    Assert.Greater(viewport.z,0);
+                    Assert.Greater(Vector3.Dot(camera.transform.position-loop.Center,tie.bounds.center-loop.Center),0);
+                }
+                loop.hideRope = true;
+                yield return null;
+                Assert.IsTrue(loop.GetComponentsInChildren<MeshRenderer>().All(r => !r.enabled));
+                Assert.Greater(loop.Pressure,.8f);
+                loop.released = true;
+                yield return null;
+                Assert.That(loop.Pressure,Is.InRange(.1f,.84f));
+                for (int f = 0; f < 60; f++) yield return null;
+                Assert.Less(cloth.GetBlendShapeWeight(originalCloth.blendShapeCount),.3f);
+                Assert.Less(body.GetBlendShapeWeight(originalBody.blendShapeCount),.3f);
+                loop.hideRope = loop.released = false;
+                loop.tightness = 1;
+                for (int f = 0; f < 55; f++) yield return null;
+                Assert.AreEqual(1f,loop.Pressure,.001f);
+                Assert.IsTrue(loop.GetComponentsInChildren<MeshRenderer>().All(r => r.enabled));
+                CheckLoopContact(cloth,body,loop);
+                // Refit at the narrowest setting while fully tightened, including the coarser skin.
+                loop.imprintWidth = .6f;
+                for (int i = 0; i < 4; i++)
+                {
+                    if (i == 2) ((Button)views.FindProperty("firstButton").objectReferenceValue).onClick.Invoke();
+                    loop.rightLeg = i%2 == 1;
+                    for (int frame = 0; frame < 55; frame++) yield return null;
+                    CheckIndent(cloth,loop,true);
+                    CheckLoopContact(cloth,body,loop);
+                }
+                Assert.IsTrue(EditorApplication.ExecuteMenuItem(Menu));
+                yield return null;
+                Assert.IsFalse(loop);
+                Assert.AreSame(originalBody,body.sharedMesh);
+                Assert.AreSame(originalCloth,cloth.sharedMesh);
+                Assert.IsNotNull(Object.FindAnyObjectByType<RopeSimulationDriver>());
+                Assert.IsTrue(EditorApplication.ExecuteMenuItem(Menu));
+                yield return null;
+                host.Update();
+                Assert.AreEqual(input,host.FindProperty("enableMouseInput").boolValue);
+            }
+            finally
+            {
+                Time.captureDeltaTime = capture;
+                if (Object.FindAnyObjectByType<LegRopeLoop>()) EditorApplication.ExecuteMenuItem(LoopMenu);
+                if (Object.FindAnyObjectByType<RopeSimulationDriver>()) EditorApplication.ExecuteMenuItem(Menu);
+            }
+        }
+
+        // Compare two bakes in exactly the same pose, including the actor's own corrective shapes.
+        static void CheckIndent(SkinnedMeshRenderer layer, LegRopeLoop loop, bool cloth)
+        {
+            var mesh = new Mesh();
+            int index = layer.sharedMesh.GetBlendShapeIndex("RopeLab_Pressure");
+            float weight = layer.GetBlendShapeWeight(index);
+            try
+            {
+                layer.BakeMesh(mesh);
+                var pressed = mesh.vertices;
+                layer.SetBlendShapeWeight(index,0);
+                layer.BakeMesh(mesh);
+                var free = mesh.vertices;
+                var toWorld = layer.localToWorldMatrix;
+                float deepest = 0, raised = 0, shoulderDistance = 0;
+                for (int i = 0; i < free.Length; i++)
+                {
+                    Vector3 d = toWorld.MultiplyVector(free[i]-pressed[i]);
+                    if (d.sqrMagnitude < 1e-10f) continue;
+                    Vector3 offset = toWorld.MultiplyPoint3x4(free[i])-loop.Center;
+                    float distance = Mathf.Abs(Vector3.Dot(offset,loop.Axis));
+                    Assert.Less(distance,(cloth ? .039f : .046f)*loop.imprintWidth+.0005f);
+                    Assert.Less(offset.magnitude,.15f);
+                    float depth = Vector3.Dot(d,Vector3.ProjectOnPlane(offset,loop.Axis).normalized);
+                    deepest = Mathf.Max(deepest,depth);
+                    if (-depth > raised)
+                    {
+                        raised = -depth;
+                        shoulderDistance = distance;
+                    }
+                }
+                TestContext.WriteLine($"{layer.name} depth={deepest*1000:F2} mm, shoulder={raised*1000:F2} mm");
+                Assert.That(deepest,Is.InRange(.004f,.008f));
+                if (cloth)
+                {
+                    TestContext.WriteLine($"Shoulder distance from rope center={shoulderDistance*1000:F2} mm");
+                    Assert.AreEqual(.021f*loop.imprintWidth,shoulderDistance,.002f);
+                    Assert.AreEqual(LegRopeLoop.MaxDepth*loop.Pressure,deepest,.0002f);
+                }
+            }
+            finally
+            {
+                layer.SetBlendShapeWeight(index,weight);
+                Object.Destroy(mesh);
+            }
+        }
+
+        static MeshCollider BakeCollider(SkinnedMeshRenderer layer)
+        {
+            var mesh = new Mesh();
+            layer.BakeMesh(mesh);
+            var toWorld = layer.localToWorldMatrix;
+            mesh.vertices = mesh.vertices.Select(v => toWorld.MultiplyPoint3x4(v)).ToArray();
+            mesh.RecalculateBounds();
+            var surface = new GameObject("Baked contact check").AddComponent<MeshCollider>();
+            surface.sharedMesh = mesh;
+            return surface;
+        }
+
+        static void CheckLoopContact(SkinnedMeshRenderer cloth, SkinnedMeshRenderer body, LegRopeLoop loop)
+        {
+            var tube = loop.GetComponent<RopeTubeRenderer>();
+            var vertices = tube.GetComponent<MeshFilter>().sharedMesh.vertices;
+            int stride = tube.sides+1;
+            for (int j = 0; j < stride; j++)
+                Assert.Less(Vector3.Distance(vertices[j],vertices[vertices.Length-stride+j]),1e-6f);
+            var surface = BakeCollider(cloth);
+            var skin = BakeCollider(body);
+            try
+            {
+                float maxError = 0, clearance = .025f, neighbour = .025f;
+                int samples = vertices.Length/stride-1;
+                for (int i = 0; i < samples; i++)
+                {
+                    int first = i*stride;
+                    Vector3 center = tube.transform.TransformPoint((vertices[first]+vertices[first+tube.sides/2])*.5f);
+                    Vector3 inner = tube.transform.TransformPoint(vertices[first+3*tube.sides/4]);
+                    var ray = new Ray(center,inner-center);
+                    Assert.IsTrue(surface.Raycast(ray,out var hit,.025f), $"Spoke {i}");
+                    maxError = Mathf.Max(maxError,Vector3.Distance(inner,hit.point));
+                    if (surface.Raycast(new Ray(center,center-inner),out var other,.031f))
+                        neighbour = Mathf.Min(neighbour,other.distance-Vector3.Distance(inner,center));
+                    for (int mm = -20; mm <= 20; mm += 5)
+                    {
+                        var across = new Ray(center+loop.Axis*(mm*.001f)-ray.direction*.012f,ray.direction);
+                        Assert.IsTrue(surface.Raycast(across,out var outer,.05f));
+                        Assert.IsTrue(skin.Raycast(across,out var under,.05f));
+                        clearance = Mathf.Min(clearance,under.distance-outer.distance);
+                    }
+                }
+                TestContext.WriteLine($"Loop center={loop.Center:F3} pressure={loop.Pressure:P0} samples={samples} " +
+                    $"max error={maxError*1000:F2} mm, min layer gap={clearance*1000:F2} mm, " +
+                    $"outer clearance (capped at 25 mm)={neighbour*1000:F2} mm");
+                Assert.Less(maxError,.002f);
+                Assert.GreaterOrEqual(clearance,0);
+                Assert.GreaterOrEqual(neighbour,0);
+            }
+            finally
+            {
+                Object.Destroy(surface.sharedMesh);
+                Object.Destroy(surface.gameObject);
+                Object.Destroy(skin.sharedMesh);
+                Object.Destroy(skin.gameObject);
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator GirlLegToggle()
+        {
+            yield return EditorSceneManager.LoadSceneInPlayMode("Assets/Scene/Girl_P.unity",
+                new LoadSceneParameters(LoadSceneMode.Single));
+            yield return null;
+            yield return null;
+            var switcher = GameObject.Find("Camera View UI").GetComponent("StockingCameraViewSwitcher");
+            var so = new SerializedObject(switcher);
+            var target = so.FindProperty("pulls").GetArrayElementAtIndex(0).objectReferenceValue;
+            var host = new SerializedObject(target);
+            bool input = host.FindProperty("enableMouseInput").boolValue;
+            float capture = Time.captureDeltaTime;
+            Time.captureDeltaTime = 1f/60;
+            try
+            {
+                Assert.IsTrue(EditorApplication.ExecuteMenuItem(Menu));
+                var driver = Object.FindAnyObjectByType<RopeSimulationDriver>();
+                Assert.IsNotNull(driver);
+                Assert.AreEqual(4,driver.rig.Count);
+                host.Update();
+                Assert.IsFalse(host.FindProperty("enableMouseInput").boolValue);
+                var camera = (Camera)host.FindProperty("interactionCamera").objectReferenceValue;
+                for(int level=0;level<2;level++)
+                {
+                    if(level==1)
+                    {
+                        var b=(Button)so.FindProperty("secondButton").objectReferenceValue;
+                        b.onClick.Invoke();
+                    }
+                    int hits = 0;
+                    for(int f=0; f<90;f++)
+                    {
+                        yield return null;
+                        if (driver.Solver.Contacts.Any(c=>c.correction>0)) hits++;
+                    }
+                    int mid=driver.Solver.Count/2;
+                    Vector3 p=driver.Solver.Positions[mid];
+                    Vector3 viewport=camera.WorldToViewportPoint(p);
+                    var left = CharacterRopeRig.Sample(driver.rig.proxies[level*2]);
+                    var right = CharacterRopeRig.Sample(driver.rig.proxies[level*2+1]);
+                    TestContext.WriteLine($"View {level+1} contacts={hits}/90, radii={left.radius:F3} {right.radius:F3}, viewport={viewport}");
+                    Assert.Greater(hits,15);
+                    Assert.Greater(viewport.z,0);
+                    Assert.That(viewport.x,Is.InRange(0f,1f));
+                    Assert.That(viewport.y,Is.InRange(0f,1f));
+                    var pointer=new RopePointer();
+                    Vector2 screen=camera.WorldToScreenPoint(p);
+                    Assert.IsTrue(pointer.TryGrab(driver,camera,screen));
+                    pointer.Drag(driver,camera,screen+Vector2.up*camera.pixelHeight*.14f);
+                    for(int f=0;f<16;f++)yield return null;
+                    Assert.IsTrue(driver.IsGrabbing);
+                    pointer.Release(driver);
+                    Assert.IsFalse(driver.IsGrabbing);
+                    TestContext.WriteLine($"View {level+1} grab deltaY={driver.Solver.Positions[mid].y-p.y:F4}");
+                    Assert.Greater(driver.Solver.Positions[mid].y-p.y,.008f);
+                }
+                Assert.IsTrue(EditorApplication.ExecuteMenuItem(Menu));
+                yield return null;
+                host.Update();
+                Assert.AreEqual(input,host.FindProperty("enableMouseInput").boolValue);
+                Assert.IsTrue(!driver);
+            }
+            finally
+            {
+                Time.captureDeltaTime = capture;
+                if (Object.FindAnyObjectByType<RopeSimulationDriver>())
+                    EditorApplication.ExecuteMenuItem(Menu);
+            }
+        }
+    }
+}
+#endif

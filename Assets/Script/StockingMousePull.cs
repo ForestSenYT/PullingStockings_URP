@@ -63,6 +63,8 @@ public sealed class StockingMousePull : MonoBehaviour
     public int SurfaceVersion {get;private set;}
     public bool IsDragging {get;private set;}
     public bool IsPinned {get;private set;}
+    // The temporary leg mesh is still owned by this pull until the rebound finishes.
+    internal bool IsRebounding => active != null && !IsDragging && !IsPinned;
     public float CurrentPullDistance=>offset.magnitude;
     SkinnedMeshRenderer skin;
     Bounds originalBounds,expandedBounds,pinnedBounds;

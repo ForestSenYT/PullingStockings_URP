@@ -1,0 +1,6 @@
+{
+    "name": "Forest.Ropes.EditMode",
+    "references": ["Forest.Ropes", "Unity.Collections", "Unity.Mathematics"],
+    "includePlatforms": ["Editor"],
+    "optionalUnityReferences": ["TestAssemblies"]
+}

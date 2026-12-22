@@ -1,0 +1,5 @@
+{
+    "name": "Forest.RopeLab.PlayMode",
+    "references": ["Forest.Ropes", "Forest.RopeLab", "Unity.Collections", "Unity.Mathematics", "UnityEngine.UI"],
+    "optionalUnityReferences": ["TestAssemblies"]
+}

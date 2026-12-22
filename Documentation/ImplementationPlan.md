@@ -1,18 +1,18 @@
 # 动画角色程序化绳索框架 · 技术实施计划
 
-**Phase 0 · 18 项设计选择已确认，尚未开始实现**　|　2026-12-22　|　工作区 `PullingStockings_URP`，`main@92c7fcf`　|　目标 Unity 6.5 / URP / C# / HLSL
+**Phase 1 · HDRP 实时单绳样板**　|　2026-12-22　|　工作区 `PullingStockings_URP`　|　Unity 6000.5.9f1 / HDRP 17.5
 
-> **建议评审结论**　采用独立的 CPU XPBD 求解器，所有绳共享同一个接触求解过程。用骨骼代理筛选、动画后的三角面确定接触，按沿绳静长量出的距离记录交叉与抓点。绳体网格和 GPU 表面压痕各自读取求解结果。先在隔离的 URP 样例中验证一根绳与动画角色，保留现有 HDRP 工程作为回归对照。
+> **当前入口**　在 Unity 中打开 [RopeLab.unity](../Assets/RopeLab/RopeLab.unity)，进入 Play 后用鼠标左键拖动橙色绳索。按 `D` 检查代理与接触，按 `P` 重放。见 [样板使用说明](./RopeLab.md)。
 
-目标是让 TA 制作的绳路在游戏中实时响应动画和玩家输入。编辑器负责创作、预览与复现。当前只完成静态检查、上游调研和设计评审，未启动 Unity、安装依赖、切换管线或执行基准测试。**Phase 1 等待明确批准。** 第 1.1 节记录已确定的行为，具体类型、目录、阈值与性能数字仍需验证。
+先在现有 HDRP 管线内打通可交互样板，URP 适配暂缓。第 1.1 节记录 18 项设计选择，后文包含尚未实现的目标。当前范围是动画人偶、骨骼代理、实时 XPBD 单绳、鼠标交互、动态管状网格和 Girl_P 的单圈及双腿多圈压痕。精确蒙皮碰撞、多绳动力学、动态绳结和接触驱动的 GPU 压痕属于后续阶段。
 
 ## 1. 技术路线与评审结论
 
 | 决策 | 选择与理由 | 何时调整 |
 | --- | --- | --- |
-| 宿主工程 | Unity `6000.5.9f1` 的独立 URP 17.5 样例消费本地包。现有工程仍为 HDRP。 | 已有可用 URP 宿主时直接接入。若尚无宿主，在批准后的隔离工作区创建。 |
+| 宿主工程 | 沿用现有 HDRP 17.5 和 Input System，独立场景不修改 `Girl_P`、构建列表或全局渲染设置。 | 需要评估 URP 时在单独宿主验证材质与 Pass，复用独立的求解器。 |
 | 求解器 | Meta 作为首要架构参考，生产路径只保留 XPBD。统一步长、柔度、接触乘子与绳长预算。 | 若压测不足，先比较子步、候选数和数据布局，保留相同约束定义。 |
-| 身体 | Animator 与 SkinnedMeshRenderer 继续驱动角色。身体在物理层为运动学表面，绳不反推骨骼。 | 视觉压痕独立调节。确需双向动力学时另立验证任务。 |
+| 身体 | Animator 与 SkinnedMeshRenderer 继续驱动角色。直绳与单圈采用运动学表面，双腿多圈在动画和 IK 后限制贴合点间距。 | 视觉压痕独立调节。完整的双向刚体动力学仍待验证。 |
 | 缠绕与交叉 | 自由接触允许滑动，稳定转折生成可撤销的锚点，指定交叉由局部有向间距约束保护。 | 任意绳结的拓扑保持没有普遍保证，超范围动作采用连续检测、子步回退及显式解锁。 |
 | 验证顺序 | 先证明动画表面接触和解缠，再做创作工具、多绳交叉、压痕与外观。 | 任一阶段未达标，保留最小失败回放，修复后再叠加后续功能。 |
 
@@ -47,9 +47,9 @@
 
 | 已核实的现状 | 设计影响 |
 | --- | --- |
-| [ProjectVersion](../ProjectSettings/ProjectVersion.txt) 指向 `6000.5.9f1`。[manifest](../Packages/manifest.json) 直接安装 HDRP 17.5.0，未安装 URP。默认管线和 High Fidelity、Balanced、Performant 三档均指向 HDRP。见 [GraphicsSettings](../ProjectSettings/GraphicsSettings.asset#L40) 与 [QualitySettings](../ProjectSettings/QualitySettings.asset#L7)。 | 文件夹名称不能用来判断管线。URP 宿主锁定 [Unity 6000.5 对应的 URP 17.5.0 清单](https://github.com/Unity-Technologies/Graphics/blob/c930feab9f105738328d183bb3c32758d8da0ac3/Packages/com.unity.render-pipelines.universal/package.json#L1-L14)。在该宿主单独验证编译、材质、Renderer Data 与质量档，不改当前全局管线。 |
-| [锁文件](../Packages/packages-lock.json) 中 Collections 6.5.0、Input System 1.20.0、Cinemachine 3.1.7 为直接依赖。Burst 1.8.30、Mathematics 1.4.0、Splines 2.9.0、Test Framework 1.7.0、Performance Testing 3.5.0 为传递依赖。 | 使用 Unity Jobs、Collections、Mathematics 与 Burst 时，在本地包中显式声明实际直接依赖，并在干净宿主重解锁验证。Splines 仅供编辑器导入或手柄，输入和性能测试按需启用。无 Oculus、专有 XR 或第三方绳索运行时依赖。 |
-| [构建设置](../ProjectSettings/EditorBuildSettings.asset#L7-L10) 唯一启用场景为 `Assets/Scene/Girl_P.unity`。自有代码集中于 `Assets/Script` 和 `Assets/Editor`，未发现项目自有绳索模块、独立 asmdef 或对应自动化用例。 | 新建包、测试程序集和样例场景，原构建列表不变。包不得依赖默认程序集 `Assembly-CSharp`。必须接入旧行为时由宿主脚本引用包。 |
+| [ProjectVersion](../ProjectSettings/ProjectVersion.txt) 指向 `6000.5.9f1`。[manifest](../Packages/manifest.json) 直接安装 HDRP 17.5.0，未安装 URP。默认管线和 High Fidelity、Balanced、Performant 三档均指向 HDRP。见 [GraphicsSettings](../ProjectSettings/GraphicsSettings.asset#L40) 与 [QualitySettings](../ProjectSettings/QualitySettings.asset#L7)。 | 当前样板使用 HDRP/Lit。未来 URP 验证可参考 [Unity 6000.5 对应的 URP 17.5.0 清单](https://github.com/Unity-Technologies/Graphics/blob/c930feab9f105738328d183bb3c32758d8da0ac3/Packages/com.unity.render-pipelines.universal/package.json#L1-L14)。在该宿主单独验证编译、材质、Renderer Data 与质量档，不改当前全局管线。 |
+| [锁文件](../Packages/packages-lock.json) 中 Collections 6.5.0、Input System 1.20.0、Cinemachine 3.1.7 为直接依赖。Burst 1.8.30、Mathematics 1.4.0、Splines 2.9.0、Test Framework 1.7.0、Performance Testing 3.5.0 为传递依赖。 | 样板通过独立程序集使用现有依赖。若封装为 UPM 包，再显式声明直接依赖。Splines 仅供编辑器导入或手柄，输入和性能测试按需启用。无 Oculus、专有 XR 或第三方绳索运行时依赖。 |
+| [构建设置](../ProjectSettings/EditorBuildSettings.asset#L7-L10) 唯一启用场景为 `Assets/Scene/Girl_P.unity`。初检时自有代码集中于 `Assets/Script` 和 `Assets/Editor`，未发现项目自有绳索模块、独立 asmdef 或对应自动化用例。 | 新增独立运行时与测试程序集及样板场景，原构建列表不变。运行时不依赖默认程序集 `Assembly-CSharp`。必须接入旧行为时由宿主脚本引用运行时程序集。 |
 
 ### 2.2 角色、动画和既有渲染
 
@@ -89,9 +89,9 @@
 
 ## 4. 六个模块与类职责
 
-建议在批准后的开发工作区用一个本地 UPM 包承载 `Runtime/{Character,Surface,Pattern,Physics,Interaction,Presentation}`、`Editor`、`Tests/EditMode`、`Tests/PlayMode` 和 `Samples~`。第六模块内部分为绳体与压痕两条可单独关闭的输出。`RopeSimulationDriver` 是装配入口，负责调度、生命周期与计数，不容纳几何、编辑器或约束算法。
+当前按 `Assets/RopeLab/{Runtime,Demo,Stage,Tests}` 分开代码、演示和测试。`Forest.Ropes` 只负责固定节点求解、代理、步进和管状网格，`Forest.RopeLab` 负责样板动作、相机、输入与调试。HDRP 材质存入 `Stage`，不向求解器传入材质或相机。
 
-先划分无管线依赖的 Runtime、URP、Editor、Tests 程序集。无 XR 或 Magica 引用。若后续加入现有共享 Core，保持此依赖方向，不要求移动旧脚本。只随通过测试的功能新增文件，不预建空类型。
+后续按需求扩充 Surface、Pattern、Interaction、Editor 与形变模块。类图表示目标架构。暂不引入 XR、Magica 或第三方绳索运行时。
 
 ### 4.1 类职责图
 
@@ -168,7 +168,7 @@ classDiagram
 | 03 图案 | ScriptableObject、Scene View、Undo | Splines 仅用作可选手柄，已有 Inspector 只借鉴交互习惯 | `RopePatternAsset`、`RopePatternBuilder`、`RopePatternEditor` 输出已绑定路径、初始粒子和交叉 | 01、02，Editor 仅编辑。跨体型投错侧、不可行的初始绳长 |
 | 04 物理与多绳 | 现有 Jobs、Burst、Collections | 参考 Meta 的绑定、余量及作业布局，按 XPBD 统一改写 | `RopeWorld`、`XpbdSolver`、`WrapAnchorManager`、`SegmentBroadphase`、`CrossingConstraint` 输出单份 `RopeFrame` | 只消费数值快照、绑定与命令。穿越、过约束、并写冲突 |
 | 05 实时交互 | Input System 与 UI 事件过滤 | 现有鼠标拾取改为绳段最近点，和旧拉拽互斥 | `RopeInteractionManager` 和输入适配器输出定位、长度、张力请求 | 相机只在适配器内。抢占、多指重复选择、失焦悬挂 |
-| 06 表现 | SMR、Mesh、URP 材质基础能力 | 参考现有压力法线与 Meta 截面生成，改为沿绳段分布 | `RopeTubeRenderer`、`RopeMeshGenerator`、`BodyIndentController`、`RopeIndent.hlsl` | 只读 04 快照。细节穿插、时序、低模精度及多 Pass 不一致 |
+| 06 表现 | SMR、Mesh、HDRP 材质基础能力 | 参考现有压力法线与 Meta 截面生成，改为沿绳段分布 | `RopeTubeRenderer`、`RopeMeshGenerator`、`BodyIndentController`、`RopeIndent.hlsl` | 只读 04 快照。细节穿插、时序、低模精度及多 Pass 不一致 |
 
 ### 4.3 帧数据流图
 
@@ -191,7 +191,7 @@ flowchart TD
     L --> N["管状网格与材质"]
     L --> O["身体接触列表与压痕"]
     L --> P["调试绘制、录制与计数"]
-    O --> Q["URP 颜色、阴影、深度、法线、运动矢量"]
+    O --> Q["颜色、阴影、深度、法线、运动矢量"]
 ```
 
 **同步约定**
@@ -384,7 +384,7 @@ P' = P − normalize(N) × H
 
 **GPU 路线。** 先在顶点阶段读取按区域裁剪的 StructuredBuffer，SMR 每个材质槽只访问自己的接触范围。顶点过稀时用像素法线补细节，轮廓需求必须换更密的局部网格。接触数增长后比较 GPU 分桶或 Compute 生成顶点位移缓存，按顶点索引与拓扑版本访问。重复 Pass 共享已计算位移。若依赖当前蒙皮缓冲，必须先证明其在首个阴影 Pass 前可用，否则维持顶点路径。低端设备用固定容量的分区向量数组与法线近似，记录截断，不在每帧回读 GPU。
 
-### 10.2 URP 的 Pass 对照
+### 10.2 未来 URP 适配的 Pass 对照（暂缓）
 
 以 [URP 17.5 Lit.shader](https://github.com/Unity-Technologies/Graphics/blob/c930feab9f105738328d183bb3c32758d8da0ac3/Packages/com.unity.render-pipelines.universal/Shaders/Lit.shader) 的实际 LightMode、[Pass 标签文档](https://docs.unity.com/en-us/engine/6000.5/manual/materials-and-shaders/shaders/writing-custom-shaders-urp/use-built-in-shader-methods/urp-shaderlab-pass-tags) 和 [自定义运动矢量文档](https://docs.unity3d.com/6000.5/Documentation/Manual/urp/features/motion-vectors-custom-shader.html) 为准。先给样例材质制作共享 HLSL 函数及明确的顶点入口。已有 URP 自定义材质通过公共 Include 或 Shader Graph Custom Function 接入，逐 Pass 核查生成代码。单靠材质属性块不能给未实现位移的 Shader 增加变形。
 
@@ -426,7 +426,7 @@ P' = P − normalize(N) × H
 | 高速运动、紧弯、指针瞬移 | 负间距、翻转、失败步、最大伸长 | 扫掠、细分时间步、限速与回滚。遇不可行约束可退回安全状态并提示。 |
 | 网格或接触列表频繁分配 | GC Alloc、原生分配、显存、每帧上传字节 | 预热后复用原生数组、Mesh、接触池和缓冲。容量不足在步界扩容并记录。 |
 | 压痕开销随顶点数和 Pass 数相乘 | GPU 分 Pass 时间、每顶点候选数、带宽 | 分区、上限与溢出可视化、共享 Compute 缓存。低档先减细分与非关键阴影。 |
-| 跨版本与资产集成 | 缺引用、材质变粉、属性覆盖、丢历史 | 独立 URP 工程、包版本锁定、材质槽单写入方以及重绑检查。 |
+| 跨版本与资产集成 | 缺引用、材质变粉、属性覆盖、丢历史 | 独立样板场景、包版本锁定、材质槽单写入方以及重绑检查。 |
 
 每组预热 10 秒以上，采样至少 60 秒，重复 3 次。记录 Unity / 包版本、硬件、图形后端、分辨率、实际渲染比例、垂直同步、温度状态与是否开发构建。记录主线程、工作线程、渲染线程、GPU 各自的 P50/P95/P99，不能将并行时间简单相加。为 Pose、Bake/Refit、Pairs、Solve、Wrap、Mesh、IndentUpload 设置独立 ProfilerMarker。GC 指标只统计本框架稳态运行路径，排除 Editor 可视化与首次扩容。
 
@@ -456,8 +456,8 @@ P' = P − normalize(N) × H
 
 | 阶段 | 范围和依赖 | 独立验收与退出条件 |
 | --- | --- | --- |
-| 0 · 本次 | 工程、版本、上游代码、许可、架构与测试设计 | 本文供评审。原工程文件保持不变，未开始实现。 |
-| 1 · 单绳 | 审批后在隔离 URP 宿主验证角色动画、SMR 和骨骼代理。建立最小 XPBD 距离、弯曲、端点、代理接触、鼠标与回放、低边数动态管状网格。 | 一根绳跟随一名动画角色，在待机和抬臂时与代理接触，不明显穿透代理。全程不施加图案引导，抓取和释放均有独立物理响应。不把此结果当作精确蒙皮验收。 |
+| 0 · 规划 | 工程、版本、上游代码、许可、架构与测试设计 | 已完成初检和 18 项设计选择。 |
+| 1 · 单绳 | 先在独立 HDRP 场景验证角色动画、SMR 和骨骼代理。建立最小 XPBD 距离、弯曲、端点、代理接触、鼠标与回放、低边数动态管状网格。 | 一根绳跟随一名动画角色，在待机和抬臂时与代理接触，不明显穿透代理。全程不施加图案引导，抓取和释放均有独立物理响应。不把此结果当作精确蒙皮验收。 |
 | 2 · 表面与缠绕 | 依赖 1。共享蒙皮快照、BVH、表面查询、两种锚点、运动摩擦、自动转折增删及长度控制。 | 独立于图案的直绳在躯干扭转、弯曲及肢体移动时可绕行、滑移、卸载后解缠。与全三角基准对照，满足下述漂移、穿透与烘焙次数检查。 |
 | 3 · 图案 | 依赖 2。可序列化预设、Scene View 创作、重绑定、软引导、交叉定义与初始排序校验。 | 保存、关闭、重载后能从数据重新生成相同路径。在第二种体型上验证迁移或明确报出不匹配。抓取减弱引导，释放可恢复。稳定缠绕不能被拉穿。此时仅预览多绳排序。 |
 | 4 · 多绳 | 依赖 2、3。统一空间哈希、线段窄相、自碰撞、绳间接触、指定上下交叉和防穿越。 | 单绳自交与两绳交叉分别验证，再执行 B2。正反抓取、收放、临界平行和快速穿越均有回放，指定次序零翻转，不能靠屏蔽交叉附近碰撞通过。 |
@@ -466,7 +466,7 @@ P' = P − normalize(N) × H
 
 ### 12.1 专用测试场景
 
-批准后在样例宿主创建 `Assets/Samples/RopeLab/RopeLab.unity`，保持现有构建列表不变。含一名具有完整身体表面的动画 Humanoid、Animator、SMR、可替换体型、固定全景与近景相机、可回放输入、至少两条独立绳、简单几何障碍、独立灯光、调试叠加与性能开关。若现有动作不覆盖弯身等极端姿态，增加仅用于测试的动作片段。另建平面、圆柱、变形双骨网格等解析夹具，使碰撞误差检查不依赖美术资源。
+[当前场景](../Assets/RopeLab/RopeLab.unity) 使用一名带有 Animator 和 SkinnedMeshRenderer 的测试人偶、一条固定两端的绳、14 个骨骼代理、可切换的全景与近景、独立灯光和调试叠加。后续再增加不同体型、第二条绳、精确表面与专项性能开关。现有构建列表保持不变。
 
 ### 12.2 测试矩阵
 
@@ -513,6 +513,6 @@ P' = P − normalize(N) × H
 
 ## 13. 评审与交付范围
 
-建议先批准 **Phase 1 的隔离 URP 样例**，以一名动画角色、一根可抓取的绳和骨骼代理接触为范围。第一轮评审核对动画回放、碰撞调试画面以及无绳与单绳的增量成本。Phase 2 再对照精确表面。完全不穿越、任意骨架无损迁移、真实组织力学和自动识别任意绳结均不作为未经验证的承诺。
+当前样板先在独立 HDRP 场景中验证一名动画角色、一根可抓取的绳和骨骼代理接触。运行记录和限制见 [RopeLab 使用说明](./RopeLab.md)。仍需在目标设备单独测量无绳与单绳的增量成本。Phase 2 再对照精确表面。
 
-本轮仅更新 `Documentation/ImplementationPlan.md`。18 项选择确定了行为和默认值，尚未创建新工程、接入包、增加样例或改动运行时代码。后续实现以独立 URP 样例为起点，现有 HDRP 工程保留作对照。
+独立场景使用测试人偶。原场景 `Girl_P` 可在 [Play 模式](../Assets/RopeLab/GirlLegRopePreview.cs) 分别验证直绳代理接触、单圈压痕和双腿多圈结构。两种预绑模式按实测截面贴合，用临时 BlendShape 观察双层形变和恢复。双腿多圈支持固定排列下的绳股推挤、中央收束和动画间距限制。第 10.1 节的通用接触驱动方案仍待实现。完全不穿越、任意骨架无损迁移、真实组织力学和自动识别任意绳结均不作为未经验证的承诺。

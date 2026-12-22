@@ -1,0 +1,379 @@
+#if UNITY_EDITOR
+using System.Collections.Generic;
+using Forest.RopeLab;
+using Forest.Ropes;
+using UnityEditor;
+using UnityEngine;
+using UnityEngine.EventSystems;
+using UnityEngine.InputSystem;
+using UnityEngine.SceneManagement;
+
+// Assembly-CSharp adapter. The reusable rope assembly does not depend on the host's scripts.
+[DefaultExecutionOrder(240)]
+public sealed class GirlLegRopePreview : MonoBehaviour
+{
+    const string Menu = "Tools/Rope Lab/Girl_P 腿部测试";
+    const string LoopMenu = "Tools/Rope Lab/Girl_P 单圈压痕";
+    const string PairMenu = "Tools/Rope Lab/Girl_P 双腿多圈";
+    enum Mode { Span, Loop, Pair }
+    Mode mode;
+    const string ScenePath = "Assets/Scene/Girl_P.unity";
+    const string MaterialPath = "Assets/RopeLab/Stage/Marigold.mat";
+
+    readonly RopePointer pointer = new RopePointer();
+    readonly Transform[] bones = new Transform[6];
+    readonly CapsuleCollider[] capsules = new CapsuleCollider[4];
+    readonly float[] radii = new float[4];
+    StockingCameraViewSwitcher views;
+    StockingMousePull pull;
+    RopeSimulationDriver rope;
+    LegRopeLoop loop;
+    int fittedLeg = -1;
+    Camera view;
+    bool savedInput, ownsInput, calf, debug;
+    float halfSpan, approach, frontSign;
+    public RopeSimulationDriver Rope => rope;
+    public bool Calf => calf;
+
+    [MenuItem(Menu, true)]
+    [MenuItem(LoopMenu, true)]
+    [MenuItem(PairMenu, true)]
+    static bool Available() => EditorApplication.isPlaying &&
+        SceneManager.GetActiveScene().path == ScenePath;
+
+    [MenuItem(Menu)]
+    public static void Toggle() => TogglePreview(Mode.Span);
+
+    [MenuItem(LoopMenu)]
+    public static void ToggleLoop() => TogglePreview(Mode.Loop);
+
+    [MenuItem(PairMenu)]
+    public static void TogglePair() => TogglePreview(Mode.Pair);
+
+    static void TogglePreview(Mode selected)
+    {
+        if (!Available()) return;
+        var scene = SceneManager.GetActiveScene();
+        GirlStockingAnimation actor = null;
+        StockingCameraViewSwitcher switcher = null;
+        foreach (var root in scene.GetRootGameObjects())
+        {
+            if (root.TryGetComponent(out GirlLegRopePreview live) && live.isActiveAndEnabled)
+            {
+                bool sameMode = live.mode == selected;
+                live.StopTest();
+                if (sameMode) return;
+                continue;
+            }
+            if (!actor) actor = root.GetComponentInChildren<GirlStockingAnimation>();
+            if (!switcher) switcher = root.GetComponentInChildren<StockingCameraViewSwitcher>();
+        }
+        var animator = actor ? actor.animator : null;
+        var stocking = actor && actor.stockings != null && actor.stockings.Length > 0 ? actor.stockings[0] : null;
+        var camera = stocking && stocking.interactionCamera ? stocking.interactionCamera : Camera.main;
+        var material = AssetDatabase.LoadAssetAtPath<Material>(MaterialPath);
+        if (!animator || !animator.isHuman || !stocking || !stocking.legRenderer || !camera || !material)
+        {
+            Debug.LogWarning("Rope Lab 找不到 Girl_P 的人形骨架、腿部渲染器、相机或绳材质。");
+            return;
+        }
+        if (stocking.IsDragging || stocking.IsPinned)
+        {
+            Debug.LogWarning("请先松开或解除当前拉拽，再开启绳索测试。");
+            return;
+        }
+        if (selected != Mode.Span && stocking.IsRebounding)
+        {
+            Debug.LogWarning("请等拉拽回弹结束后再开启压痕预览。");
+            return;
+        }
+
+        var go = new GameObject(selected == Mode.Span ? "Rope Lab • Girl_P (Play only)" : $"Rope Lab • Girl_P {selected}");
+        go.SetActive(false);
+        var preview = go.AddComponent<GirlLegRopePreview>();
+        try
+        {
+            preview.mode = selected;
+            preview.Create(animator,stocking,switcher,camera,material);
+            go.SetActive(true);
+        }
+        catch
+        {
+            go.SetActive(false);
+            Destroy(go);
+            throw;
+        }
+    }
+
+    Transform Child(string label)
+    {
+        var t = new GameObject(label).transform;
+        t.SetParent(transform,false);
+        return t;
+    }
+
+    void Create(Animator animator, StockingMousePull stocking, StockingCameraViewSwitcher switcher,
+        Camera camera, Material material)
+    {
+        pull = stocking;
+        view = camera;
+        views = switcher;
+        HumanBodyBones[] chain = {
+            HumanBodyBones.LeftUpperLeg, HumanBodyBones.RightUpperLeg,
+            HumanBodyBones.LeftLowerLeg, HumanBodyBones.RightLowerLeg,
+            HumanBodyBones.LeftFoot, HumanBodyBones.RightFoot
+        };
+        for (int i=0;i<chain.Length;i++)
+        {
+            bones[i] = animator.GetBoneTransform(chain[i]);
+            if (!bones[i]) throw new System.InvalidOperationException("Missing " + chain[i]);
+        }
+
+        var tube = gameObject.AddComponent<RopeTubeRenderer>();
+        GetComponent<MeshRenderer>().sharedMaterial = material;
+        if (mode != Mode.Span)
+        {
+            loop = gameObject.AddComponent<LegRopeLoop>();
+            FitLoop();
+            return;
+        }
+        var rig = gameObject.AddComponent<CharacterRopeRig>();
+        for (int i=0;i<4;i++)
+        {
+            var child = Child(chain[i].ToString());
+            child.gameObject.layer = 2; // Ignore Raycast
+            capsules[i] = child.gameObject.AddComponent<CapsuleCollider>();
+            capsules[i].isTrigger = true;
+        }
+        rig.proxies = capsules;
+        rope = gameObject.AddComponent<RopeSimulationDriver>();
+        rope.rig = rig;
+        rope.tube = tube;
+        rope.startPin = Child("Pin A");
+        rope.endPin = Child("Pin B");
+        rope.settings = RopeSettings.Default;
+        rope.settings.nodes = 36;
+        rope.settings.radius = .006f;
+        rope.settings.friction = .55f;
+        rope.drawGizmos = false;
+        FitLegs();
+        ResetSpan();
+    }
+
+    // One shared skin sample at activation. Estimate the visible radius near each test band.
+    // Only the four joint axes are updated when the pose changes.
+    void FitLegs()
+    {
+        var mesh = new Mesh();
+        try
+        {
+            var skin = pull.legRenderer;
+            skin.BakeMesh(mesh);
+            var vertices = mesh.vertices;
+            var matrix = skin.localToWorldMatrix;
+            var samples = new List<float>();
+            for (int i=0;i<4;i++)
+            {
+                samples.Clear();
+                Vector3 a = bones[i].position, ab = bones[i+2].position-a;
+                float len = ab.magnitude;
+                if (len < .001f) throw new System.InvalidOperationException("Invalid leg segment.");
+                var center = Center(i);
+                var other = Center(i^1);
+                Vector3 axis = ab / len;
+                Vector3 front = Vector3.ProjectOnPlane(view.transform.position-center,axis).normalized;
+                foreach (var vertex in vertices)
+                {
+                    Vector3 v = matrix.MultiplyPoint3x4(vertex);
+                    Vector3 offset = v-center;
+                    if (Mathf.Abs(Vector3.Dot(offset,axis)) > .07f*len ||
+                        offset.sqrMagnitude > .10f*len*len || offset.sqrMagnitude > (v-other).sqrMagnitude) continue;
+                    float projection = Vector3.Dot(offset,front);
+                    if (projection>0) samples.Add(projection);
+                }
+                samples.Sort();
+                float radius = samples.Count >= 8 ? samples[(samples.Count-1)*97/100] : len * (i<2 ? .17f : .12f);
+                radii[i] = Mathf.Clamp(radius,.065f*len,.245f*len);
+            }
+        }
+        finally { Destroy(mesh); }
+    }
+
+    Vector3 Center(int i) => Vector3.Lerp(bones[i].position,bones[i+2].position,i<2 ? .60f : .44f);
+
+    int SelectedLeg => (views && views.CurrentView == 1 ? 2 : 0) + (mode == Mode.Loop && loop.rightLeg ? 1 : 0);
+
+    void FitLoop()
+    {
+        loop.RestorePose();
+        int i = SelectedLeg;
+        calf = i >= 2;
+        var stocking = pull.GetComponent<SkinnedMeshRenderer>();
+        if (mode == Mode.Pair)
+            loop.FitPair(bones,Center(i),Center(i+1),calf,pull.legRenderer,stocking);
+        else
+            loop.Fit(bones[i], Center(i), bones[i+2].position-bones[i].position, Center(i^1),
+                view.transform.position, pull.legRenderer, stocking);
+        fittedLeg = i;
+    }
+
+    void ResetSpan()
+    {
+        pointer.Release(rope);
+        calf = views && views.CurrentView == 1;
+        int i = calf ? 2 : 0;
+        Vector3 line = Center(i+1) - Center(i);
+        float radius = Mathf.Max(radii[i],radii[i+1]);
+        halfSpan = line.magnitude*.5f + radius + .072f;
+        rope.settings.restLength = halfSpan * 2.065f;
+        frontSign = Mathf.Sign(Vector3.Dot(Vector3.Cross(line,Vector3.up),view.transform.position - Center(i)));
+        approach = 0;
+        UpdatePose();
+        rope.ResetRope();
+    }
+
+    void UpdatePose()
+    {
+        for (int k=0;k<capsules.Length;k++)
+        {
+            Vector3 a = bones[k].position, b = bones[k+2].position;
+            var capsule = capsules[k];
+            capsule.transform.SetPositionAndRotation((a+b)*.5f, Quaternion.FromToRotation(Vector3.up,b-a));
+            capsule.radius = radii[k];
+            capsule.height = Vector3.Distance(a,b) + 2*radii[k];
+        }
+        int i = calf ? 2 : 0;
+        Vector3 left = Center(i), right = Center(i+1);
+        Vector3 across = (right-left).normalized;
+        Vector3 front = Vector3.Cross(across,Vector3.up).normalized * frontSign;
+        float radius = Mathf.Max(radii[i],radii[i+1]);
+        float depth = Mathf.SmoothStep(radius+.03f, radius*.55f, approach);
+        Vector3 center = (left+right)*.5f + front * depth + Vector3.up*.017f;
+        rope.startPin.position = center - across*halfSpan;
+        rope.endPin.position = center + across*halfSpan;
+    }
+
+    void OnEnable()
+    {
+        if (!pull) return;
+        savedInput = pull.enableMouseInput;
+        pull.enableMouseInput = false;
+        ownsInput = true;
+    }
+
+    void OnDisable()
+    {
+        pointer.Release(rope);
+        if (ownsInput && pull) pull.enableMouseInput = savedInput;
+        ownsInput = false;
+    }
+
+    public void StopTest()
+    {
+        gameObject.SetActive(false);
+        Destroy(gameObject);
+    }
+
+    void OnApplicationFocus(bool focused)
+    {
+        if (focused) return;
+        pointer.Release(rope);
+        if (loop) loop.Release();
+    }
+
+    void Update()
+    {
+        if (!pull || !view || !bones[0] || (!rope && (!loop || !loop.Ready))) { StopTest(); return; }
+        var keys = Keyboard.current;
+        if (keys != null)
+        {
+            if (keys.backspaceKey.wasPressedThisFrame) { StopTest(); return; }
+            if (loop)
+            {
+                if (mode == Mode.Loop && keys.tabKey.wasPressedThisFrame) loop.rightLeg = !loop.rightLeg;
+                if (loop.Paired && keys.gKey.wasPressedThisFrame) loop.testMotion = !loop.testMotion;
+                if (keys.spaceKey.wasPressedThisFrame) loop.released = !loop.released;
+                if (keys.hKey.wasPressedThisFrame) loop.hideRope = !loop.hideRope;
+                if (keys.rKey.wasPressedThisFrame) fittedLeg = -1;
+                float adjustment = keys.rightBracketKey.ReadValue() - keys.leftBracketKey.ReadValue();
+                if (adjustment != 0)
+                {
+                    loop.released = false;
+                    loop.tightness = Mathf.Clamp01(loop.tightness + adjustment*Time.deltaTime*.7f);
+                }
+            }
+            else
+            {
+                if (keys.rKey.wasPressedThisFrame) ResetSpan();
+                if (keys.dKey.wasPressedThisFrame) rope.drawGizmos = debug = !debug;
+            }
+        }
+        if (loop && !loop.Paired) return;
+        var mouse = Mouse.current;
+        if (mouse == null || !mouse.leftButton.isPressed)
+        {
+            if (loop) loop.Release();
+            if (pointer.Dragging) pointer.Release(rope);
+            return;
+        }
+        var position = mouse.position.ReadValue();
+        bool begin = mouse.leftButton.wasPressedThisFrame && (!EventSystem.current || !EventSystem.current.IsPointerOverGameObject());
+        if (loop)
+        {
+            if (begin) loop.TryGrab(view,position);
+            if (loop.Dragging) loop.Drag(position);
+            return;
+        }
+        if (begin) pointer.TryGrab(rope,view,position);
+        if (pointer.Dragging) pointer.Drag(rope,view,position);
+    }
+
+    void LateUpdate()
+    {
+        if (loop)
+        {
+            if (fittedLeg != SelectedLeg)
+            {
+                try { FitLoop(); }
+                catch { StopTest(); throw; }
+            }
+            loop.Advance(Time.deltaTime);
+            return;
+        }
+        if (calf != (views && views.CurrentView == 1)) ResetSpan();
+        approach = Mathf.MoveTowards(approach,1,Time.deltaTime*1.8f);
+        UpdatePose();
+    }
+
+    void OnGUI()
+    {
+        if (Event.current.type != EventType.Repaint) return;
+        if (loop)
+        {
+            string label = loop.Paired ? "Pair" : loop.rightLeg ? "Right" : "Left";
+            string info = loop.Paired
+                ? $"Drag strand    G motion {(loop.testMotion ? "on" : "off")}    {loop.Contacts} contacts    Span {loop.RequestedSpan*1000:F0} → {loop.ActualSpan*1000:F0} mm\n"
+                : "Tab switch leg    ";
+            GUI.Box(new Rect((Screen.width-514)*.5f,12,514,loop.Paired ? 63 : 45),
+                $"{label} {(calf ? "calf" : "thigh")}    Pressure {loop.Pressure:P0}    [ ] adjust    Space release/tighten\n{info}H show/hide rope    R refit    Backspace exit");
+            return;
+        }
+        if (!rope || rope.Solver == null) return;
+        int count = 0;
+        var contacts = rope.Solver.Contacts;
+        Color saved = GUI.color;
+        for (int i=0;i<contacts.Length;i++)
+        {
+            if (contacts[i].correction<=0) continue;
+            count++;
+            if (!debug) continue;
+            Vector3 p = view.WorldToScreenPoint(contacts[i].point);
+            GUI.color = Color.cyan;
+            if (p.z>0) GUI.DrawTexture(new Rect(p.x-3,Screen.height-p.y-3,6,6),Texture2D.whiteTexture);
+        }
+        GUI.color = saved;
+        GUI.Box(new Rect((Screen.width-368)*.5f,12,368,27),
+            $"Rope  /  {(calf ? "Calf" : "Thigh")}   {count} contacts    D debug   R reset   Backspace exit");
+    }
+}
+#endif

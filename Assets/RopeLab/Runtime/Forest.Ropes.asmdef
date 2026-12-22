@@ -1,0 +1,5 @@
+{
+    "name": "Forest.Ropes",
+    "rootNamespace": "Forest.Ropes",
+    "references": ["Unity.Mathematics", "Unity.Collections", "Unity.Burst"]
+}
