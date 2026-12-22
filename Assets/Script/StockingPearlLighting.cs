@@ -36,13 +36,22 @@ public static class StockingPearlLighting
         UpdateGlobals();
     }
 
+    static bool IsBakedOnly(Light light)
+    {
+#if UNITY_EDITOR
+        return light.lightmapBakeType == LightmapBakeType.Baked;
+#else
+        return light.bakingOutput.lightmapBakeType == LightmapBakeType.Baked;
+#endif
+    }
+
     public static void UpdateGlobals()
     {
         double now = Time.realtimeSinceStartupAsDouble;
         if (lights == null || now >= nextRefresh)
         {
             // Include inactive lights so toggling a cached light updates immediately.
-            lights = Object.FindObjectsByType<Light>(FindObjectsInactive.Include, FindObjectsSortMode.None);
+            lights = Object.FindObjectsByType<Light>(FindObjectsInactive.Include);
             nextRefresh = now + .5;
         }
         int count = 0;
@@ -50,7 +59,7 @@ public static class StockingPearlLighting
         {
             if (!light || !light.isActiveAndEnabled || light.intensity <= 0 || light.cullingMask == 0
                 || !light.gameObject.scene.IsValid() || !light.gameObject.scene.isLoaded
-                || light.lightmapBakeType == LightmapBakeType.Baked) continue;
+                || IsBakedOnly(light)) continue;
             int type;
             switch (light.type)
             {

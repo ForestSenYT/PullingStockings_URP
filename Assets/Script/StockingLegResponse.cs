@@ -104,6 +104,7 @@ internal sealed class StockingLegResponse : IDisposable
         mesh.vertices=vertices;mesh.RecalculateNormals();mesh.RecalculateBounds();
     }
     Matrix4x4 cachedRoot;
+
     public void Dispose()
     {
         if(renderer && renderer.sharedMesh==mesh)renderer.sharedMesh=source;

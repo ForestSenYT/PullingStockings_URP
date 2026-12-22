@@ -36,14 +36,13 @@ namespace Kino.PostProcessing
         MaterialPropertyBlock _prop;
 
         // Image pyramid storage
-        // We have to use different pyramids for each camera, so we use a
-        // dictionary and camera GUIDs as a key to store each pyramid.
-        Dictionary<int, StreakPyramid> _pyramids;
+        // Each camera needs its own pyramid, keyed by its Unity entity ID.
+        Dictionary<EntityId, StreakPyramid> _pyramids;
 
         StreakPyramid GetPyramid(HDCamera camera)
         {
             StreakPyramid candid;
-            var cameraID = camera.camera.GetInstanceID();
+            var cameraID = camera.camera.GetEntityId();
 
             if (_pyramids.TryGetValue(cameraID, out candid))
             {
@@ -76,7 +75,7 @@ namespace Kino.PostProcessing
         {
             _material = CoreUtils.CreateEngineMaterial("Hidden/Kino/PostProcess/Streak");
             _prop = new MaterialPropertyBlock();
-            _pyramids = new Dictionary<int, StreakPyramid>();
+            _pyramids = new Dictionary<EntityId, StreakPyramid>();
         }
 
         public override void Render(CommandBuffer cmd, HDCamera camera, RTHandle srcRT, RTHandle destRT)

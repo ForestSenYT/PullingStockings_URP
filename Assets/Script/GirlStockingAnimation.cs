@@ -77,7 +77,11 @@ public sealed class GirlStockingAnimation : MonoBehaviour
         bool dragging = false;
         if (stockings != null)
             foreach (var stocking in stockings)
-                if (stocking && stocking.isActiveAndEnabled && stocking.IsDragging) { dragging = true; break; }
+                if (stocking && stocking.isActiveAndEnabled && stocking.IsDragging && !stocking.IsPinned)
+                {
+                    dragging = true;
+                    break;
+                }
         if (dragging)
         {
             releasedAt = -1;

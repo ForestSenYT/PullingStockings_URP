@@ -14,6 +14,7 @@ public sealed class StockingMagicaCollisionBridge : MonoBehaviour
     [Range(0,.01f)] public float surfaceMargin=.002f;
     [Range(0,.02f)] public float inwardOffset=.008f;
     public bool useEdgeCollision=true;
+    public bool relaxMaxDistanceDuringPull;
     public bool drawCollisionGizmos;
     public int ActiveColliderCount {get;private set;}
 
@@ -23,6 +24,7 @@ public sealed class StockingMagicaCollisionBridge : MonoBehaviour
         public ColliderCollisionConstraint.Mode originalMode;
         public bool synchronized;
         public bool changedMode;
+        public bool relaxedMaxDistance;
     }
     readonly List<Registration> registrations=new List<Registration>();
     readonly List<MagicaSphereCollider> pool=new List<MagicaSphereCollider>();
@@ -37,6 +39,8 @@ public sealed class StockingMagicaCollisionBridge : MonoBehaviour
     int surfaceVersion=-1;
     Vector3 lastSettings;
     bool lastLifted;
+    const double MotionLimitReleaseDelay = 0.25;
+    double motionLimitResumeTime = double.NegativeInfinity;
     StockingMousePull pull;
 
     void OnEnable()
@@ -56,7 +60,7 @@ public sealed class StockingMagicaCollisionBridge : MonoBehaviour
         var found=new List<MagicaCloth>();
         var owner=GetComponent<SkinnedMeshRenderer>();
         var ownerBones=new HashSet<Transform>(owner.bones);
-        foreach(var cloth in FindObjectsByType<MagicaCloth>(FindObjectsInactive.Exclude,FindObjectsSortMode.None))
+        foreach(var cloth in FindObjectsByType<MagicaCloth>(FindObjectsInactive.Exclude))
         {
             if(cloth.gameObject.scene!=gameObject.scene)continue;
             foreach(var renderer in cloth.SerializeData.sourceRenderers)
@@ -110,11 +114,16 @@ public sealed class StockingMagicaCollisionBridge : MonoBehaviour
         var settings=new Vector3(sampleSpacing,surfaceMargin,inwardOffset);
         bool spacingChanged=lastSettings.x!=sampleSpacing;
         bool lifted=pull.CurrentPullDistance>.0005f;
-        if(surfaceVersion==pull.SurfaceVersion&&version==pull.PullVersion&&lastSettings.Equals(settings)&&lastLifted==lifted)return;
+        if(surfaceVersion==pull.SurfaceVersion&&version==pull.PullVersion&&lastSettings.Equals(settings)&&lastLifted==lifted)
+        {
+            UpdateMotionLimitForContact(ActiveColliderCount > 0);
+            return;
+        }
         surfaceVersion=pull.SurfaceVersion;lastSettings=settings;lastLifted=lifted;
         if(!pull.CopyCollisionSurface(points,normals))
-        {DisableProxies();SetAttached(false);version=-1;return;}
+        {UpdateMotionLimitForContact(false);DisableProxies();SetAttached(false);version=-1;return;}
         SetAttached(true);
+        UpdateMotionLimitForContact(lifted);
         if(version!=pull.PullVersion || membership==null || membership.Length!=points.Count || spacingChanged)
         {BuildSampling();version=pull.PullVersion;}
         // Compute a conservative sphere around each group, slightly behind the cloth surface.
@@ -135,6 +144,35 @@ public sealed class StockingMagicaCollisionBridge : MonoBehaviour
         for(int i=seeds.Count;i<pool.Count;i++)pool[i].enabled=false;
         ActiveColliderCount=lifted ? seeds.Count : 0;
     }
+    void UpdateMotionLimitForContact(bool hasContact)
+    {
+        double now = Time.timeAsDouble;
+        if (hasContact && relaxMaxDistanceDuringPull)
+            motionLimitResumeTime = now + MotionLimitReleaseDelay;
+        UpdateMotionLimits(relaxMaxDistanceDuringPull && now < motionLimitResumeTime);
+    }
+
+    void UpdateMotionLimits(bool relax)
+    {
+        foreach (var registration in registrations)
+        {
+            if (!registration.cloth) continue;
+            var motion = registration.cloth.SerializeData.motionConstraint;
+            if (relax && motion.useMaxDistance)
+            {
+                motion.useMaxDistance = false;
+                registration.relaxedMaxDistance = true;
+                registration.cloth.SetParameterChange();
+            }
+            else if (!relax && registration.relaxedMaxDistance)
+            {
+                motion.useMaxDistance = true;
+                registration.relaxedMaxDistance = false;
+                registration.cloth.SetParameterChange();
+            }
+        }
+    }
+
     void SetAttached(bool value)
     {
         if(attached==value)return;
@@ -179,6 +217,8 @@ public sealed class StockingMagicaCollisionBridge : MonoBehaviour
     void OnDisable()
     {
         MagicaManager.OnPreSimulation-=BeforeSimulation;
+        motionLimitResumeTime = double.NegativeInfinity;
+        UpdateMotionLimits(false);
         DisableProxies();
         foreach(var registration in registrations)
         {

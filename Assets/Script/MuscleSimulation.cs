@@ -9,7 +9,6 @@ public class AngleToBlendshape
     public float blendshapeMultiplier = 100f;
     public float transitionSpeed = 5f;
     public float returnSpeed = 5f;
-    public Vector3 rotationAxis = Vector3.right;
 }
 
 public class MuscleSimulation : MonoBehaviour

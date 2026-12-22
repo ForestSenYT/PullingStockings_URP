@@ -59,10 +59,10 @@ int2 GetRange(uint vertexID)
 	return range;
 }
 
-void SampleTension(uint vertexID, float3 position, out float2 tension)
+float2 MeasureTension(uint vertexID)
 {
 	int2 range = GetRange(vertexID);
-	tension = float2(0, 0);
+	float2 tension = float2(0, 0);
 
 	// Use the final renderer position after GPU skinning/lattice deformation.
 	// Shader Graph's position input can still be the pre-skinning position.
@@ -94,7 +94,26 @@ void SampleTension(uint vertexID, float3 position, out float2 tension)
 	}
 	// Count all valid edges, including unstretched ones, rather than averaging
 	// only positive/negative edges separately. Isolated/degenerate vertices stay zero.
-	tension *= TENSION_REFERENCE_VALENCE / max(validEdgeCount, 1.0);
+	return tension * (TENSION_REFERENCE_VALENCE / max(validEdgeCount, 1.0));
+}
+
+void SampleTension(uint vertexID, float3 position, out float2 tension)
+{
+	float2 centre = MeasureTension(vertexID);
+	int2 range = GetRange(vertexID);
+	float2 neighbours = float2(0, 0);
+	float count = 0.0;
+	for (int i = range.x; i < range.y; i++)
+	{
+		float3 restEdge = GetRawEdgeDelta(i) * _Scale;
+		if (dot(restEdge, restEdge) <= TENSION_EPSILON * TENSION_EPSILON)
+			continue;
+		neighbours += MeasureTension(_EdgeBuffer[i + _VertexCount]);
+		count += 1.0;
+	}
+	// Filter the physical strain before powers and opacity can amplify its grid.
+	// Keep some of the centre response so the pinch still reads as local stretch.
+	tension = count > 0.0 ? lerp(centre, neighbours / count, 0.65) : centre;
 	tension.r = min(pow(max(0, tension.r), _SquashPower) * _SquashIntensity, _SquashLimit);
 	tension.g = min(pow(max(0, tension.g), _StretchPower) * _StretchIntensity, _StretchLimit);
 }

@@ -119,8 +119,8 @@ namespace TensionTools
         ComputeBuffer _EdgeBuffer, _RawEdgeDeltaBuffer;
         ComputeBuffer _CpuVertexBuffer;
         float[] _CpuVertexData;
-        // This buffer is owned by SkinnedMeshRenderer. Keep the reference for
-        // binding only; never release it from TensionData.
+        // The renderer owns the GPU allocation. We own the GraphicsBuffer
+        // wrapper returned by each GetVertexBuffer call.
         GraphicsBuffer _RendererVertexBuffer;
         int _VertexBufferStride;
         int _VertexBufferPositionOffset;
@@ -623,7 +623,7 @@ namespace TensionTools
             if (vertices == null || vertices.Count != _VertexCount || _VertexCount <= 0)
                 return false;
 
-            _RendererVertexBuffer = null;
+            SetRendererVertexBuffer(null);
 
             // ByteAddressBuffer.Load3 reads three 32-bit values at byte offsets
             // vertexID * 12. A Raw ComputeBuffer therefore uses 3N four-byte
@@ -677,13 +677,14 @@ namespace TensionTools
                 return false;
             }
 
-            if (source == null || source.count <= 0 || source.stride <= 0 || source.stride % sizeof(float) != 0)
+            if (source == null || !source.IsValid() || source.count <= 0 || source.stride <= 0 || source.stride % sizeof(float) != 0)
+            {
+                source?.Dispose();
                 return false;
+            }
 
             ReleaseCpuPositionBuffer();
-            // Do not call Release/Dispose on this object. Unity owns the
-            // SkinnedMeshRenderer vertex allocation and may swap it per frame.
-            _RendererVertexBuffer = source;
+            SetRendererVertexBuffer(source);
 
             _VertexBufferStride = source.stride;
             _VertexBufferPositionOffset = m_SkinnedMeshRenderer.sharedMesh.GetVertexAttributeOffset(VertexAttribute.Position);
@@ -698,6 +699,15 @@ namespace TensionTools
             return true;
         }
 
+        private void SetRendererVertexBuffer(GraphicsBuffer buffer)
+        {
+            if (ReferenceEquals(_RendererVertexBuffer, buffer))
+                return;
+
+            _RendererVertexBuffer?.Dispose();
+            _RendererVertexBuffer = buffer;
+        }
+
         private void ReleaseCpuPositionBuffer()
         {
             _CpuVertexBuffer?.Release();
@@ -708,7 +718,7 @@ namespace TensionTools
         private void ReleaseVertexBuffers()
         {
             ReleaseCpuPositionBuffer();
-            _RendererVertexBuffer = null;
+            SetRendererVertexBuffer(null);
         }
 
         public bool TryBindPreviewVertexBuffer(Mesh previewMesh)

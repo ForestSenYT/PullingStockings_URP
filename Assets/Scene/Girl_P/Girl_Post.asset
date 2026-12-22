@@ -818,7 +818,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 42ef2681fa3dc8c4fa031f044e68c63f, type: 3}
   m_Name: GlobalIllumination
   m_EditorClassIdentifier: 
-  active: 1
+  active: 0
   quality:
     m_OverrideState: 1
     m_Value: 3
@@ -844,7 +844,7 @@ MonoBehaviour:
     m_Value: 1
   m_MaxRaySteps:
     m_OverrideState: 1
-    m_Value: 256
+    m_Value: 64
   m_DenoiseSS:
     m_OverrideState: 1
     m_Value: 1
@@ -934,7 +934,7 @@ MonoBehaviour:
     m_Value: 1
   m_MinSmoothness:
     m_OverrideState: 1
-    m_Value: 0
+    m_Value: 1
   m_SmoothnessFadeStart:
     m_OverrideState: 1
     m_Value: 1
@@ -943,10 +943,10 @@ MonoBehaviour:
     m_Value: 1
   usedAlgorithm:
     m_OverrideState: 1
-    m_Value: 0
+    m_Value: 1
   depthBufferThickness:
     m_OverrideState: 1
-    m_Value: 1
+    m_Value: 0.001
   screenFadeDistance:
     m_OverrideState: 1
     m_Value: 0

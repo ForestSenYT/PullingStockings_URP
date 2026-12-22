@@ -1,10 +1,11 @@
+using UnityEditor;
 using UnityEditor.Rendering;
 using UnityEngine;
 using UnityEngine.Rendering.HighDefinition;
 
 namespace Kino.PostProcessing
 {
-    [VolumeComponentEditor(typeof(Overlay))]
+    [CustomEditor(typeof(Overlay))]
     sealed class OverlayEditor : VolumeComponentEditor
     {
         SerializedDataParameter _sourceType;

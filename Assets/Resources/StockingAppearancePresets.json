@@ -1,0 +1,316 @@
+{
+    "entries": [
+        {
+            "key": "StockingAppearance.v1.black.Texture2D_10000041",
+            "value": "GlobalObjectId_V1-1-6acd120f868df444784c429bd299fafc-2800000-0"
+        },
+        {
+            "key": "StockingAppearance.v1.black.Vector1_9682EBFB",
+            "value": "0.44"
+        },
+        {
+            "key": "StockingAppearance.v1.black._AlphaClip",
+            "value": "1"
+        },
+        {
+            "key": "StockingAppearance.v1.black._Alpha_Map",
+            "value": "GlobalObjectId_V1-1-ed0fc845db0dc804f89c2f03c59ee5b1-2800000-0"
+        },
+        {
+            "key": "StockingAppearance.v1.black._AnisotropicHighlightStrength",
+            "value": "1.44"
+        },
+        {
+            "key": "StockingAppearance.v1.black._EdgeDensityPower",
+            "value": "0.19"
+        },
+        {
+            "key": "StockingAppearance.v1.black._EdgeOpacity",
+            "value": "0.368"
+        },
+        {
+            "key": "StockingAppearance.v1.black._Float_1",
+            "value": "0"
+        },
+        {
+            "key": "StockingAppearance.v1.black._FrostBodyCoverage",
+            "value": "0.799"
+        },
+        {
+            "key": "StockingAppearance.v1.black._FrostBoundaryStrength",
+            "value": "1"
+        },
+        {
+            "key": "StockingAppearance.v1.black._FrostBoundaryWidth",
+            "value": "5.9"
+        },
+        {
+            "key": "StockingAppearance.v1.black._FrostClearAtStretch",
+            "value": "0.28"
+        },
+        {
+            "key": "StockingAppearance.v1.black._FrostFootCoverage",
+            "value": "0.921"
+        },
+        {
+            "key": "StockingAppearance.v1.black._FrostMatteSmoothness",
+            "value": "1"
+        },
+        {
+            "key": "StockingAppearance.v1.black._OpacityTextureContrast",
+            "value": "1"
+        },
+        {
+            "key": "StockingAppearance.v1.black._PearlEdgePower",
+            "value": "0.54"
+        },
+        {
+            "key": "StockingAppearance.v1.black._PearlEdgeStart",
+            "value": "0"
+        },
+        {
+            "key": "StockingAppearance.v1.black._PearlEdgeStrength",
+            "value": "0.128"
+        },
+        {
+            "key": "StockingAppearance.v1.black._PearlGlintDensity",
+            "value": "0.117"
+        },
+        {
+            "key": "StockingAppearance.v1.black._PearlGlintIntensity",
+            "value": "0.85"
+        },
+        {
+            "key": "StockingAppearance.v1.black._PearlPullEdgeWidth",
+            "value": "0.0122"
+        },
+        {
+            "key": "StockingAppearance.v1.black._PearlRandomness",
+            "value": "0.435"
+        },
+        {
+            "key": "StockingAppearance.v1.black._PearlScale",
+            "value": "572"
+        },
+        {
+            "key": "StockingAppearance.v1.black._PearlSpecularStrength",
+            "value": "0.64"
+        },
+        {
+            "key": "StockingAppearance.v1.black._PearlStrength",
+            "value": "0.387"
+        },
+        {
+            "key": "StockingAppearance.v1.black._ShadowClipThreshold",
+            "value": "0.026"
+        },
+        {
+            "key": "StockingAppearance.v1.black._SilkSmoothness",
+            "value": "1"
+        },
+        {
+            "key": "StockingAppearance.v1.black._StockingCastShadowStrength",
+            "value": "0.973"
+        },
+        {
+            "key": "StockingAppearance.v1.black._StretchOpacityStrength",
+            "value": "0.031"
+        },
+        {
+            "key": "StockingAppearance.v1.black._TensionNormalBoost",
+            "value": "1.5"
+        },
+        {
+            "key": "StockingAppearance.v1.black._WeaveContrast",
+            "value": "0.025"
+        },
+        {
+            "key": "StockingAppearance.v1.black._Wrinkle_Stength",
+            "value": "9"
+        },
+        {
+            "key": "StockingAppearance.v1.black.a",
+            "value": "1"
+        },
+        {
+            "key": "StockingAppearance.v1.black.b",
+            "value": "0.254716843"
+        },
+        {
+            "key": "StockingAppearance.v1.black.g",
+            "value": "0.254716843"
+        },
+        {
+            "key": "StockingAppearance.v1.black.r",
+            "value": "0.254716843"
+        },
+        {
+            "key": "StockingAppearance.v1.black.tearAppearance",
+            "value": "{\"skinNormalStrength\":1.4900000095367432,\"skinNormalEdgeWidth\":0.5699999928474426,\"skinBulgeHeight\":0.3630000054836273,\"innerEdgeDarkness\":1.9299999475479127,\"outerEdgeDarkness\":0.8420000076293945,\"outerEdgeWidth\":4.070000171661377,\"runEdgeDarkness\":0.9700000286102295}"
+        },
+        {
+            "key": "StockingAppearance.v1.black.tearEdgeSoftening",
+            "value": "0.895"
+        },
+        {
+            "key": "StockingAppearance.v1.black.tearPreviewTransparency",
+            "value": "1.94"
+        },
+        {
+            "key": "StockingAppearance.v1.white.Texture2D_10000041",
+            "value": "GlobalObjectId_V1-1-6acd120f868df444784c429bd299fafc-2800000-0"
+        },
+        {
+            "key": "StockingAppearance.v1.white.Vector1_9682EBFB",
+            "value": "0.44"
+        },
+        {
+            "key": "StockingAppearance.v1.white._AlphaClip",
+            "value": "0.41"
+        },
+        {
+            "key": "StockingAppearance.v1.white._Alpha_Map",
+            "value": "GlobalObjectId_V1-1-ed0fc845db0dc804f89c2f03c59ee5b1-2800000-0"
+        },
+        {
+            "key": "StockingAppearance.v1.white._AnisotropicHighlightStrength",
+            "value": "0.86"
+        },
+        {
+            "key": "StockingAppearance.v1.white._EdgeDensityPower",
+            "value": "3.59"
+        },
+        {
+            "key": "StockingAppearance.v1.white._EdgeOpacity",
+            "value": "0.958"
+        },
+        {
+            "key": "StockingAppearance.v1.white._Float_1",
+            "value": "0"
+        },
+        {
+            "key": "StockingAppearance.v1.white._FrostBodyCoverage",
+            "value": "0.312"
+        },
+        {
+            "key": "StockingAppearance.v1.white._FrostBoundaryStrength",
+            "value": "0.061"
+        },
+        {
+            "key": "StockingAppearance.v1.white._FrostBoundaryWidth",
+            "value": "5"
+        },
+        {
+            "key": "StockingAppearance.v1.white._FrostClearAtStretch",
+            "value": "0.098"
+        },
+        {
+            "key": "StockingAppearance.v1.white._FrostFootCoverage",
+            "value": "0.869"
+        },
+        {
+            "key": "StockingAppearance.v1.white._FrostMatteSmoothness",
+            "value": "0.765"
+        },
+        {
+            "key": "StockingAppearance.v1.white._OpacityTextureContrast",
+            "value": "0.902"
+        },
+        {
+            "key": "StockingAppearance.v1.white._PearlEdgePower",
+            "value": "2.34"
+        },
+        {
+            "key": "StockingAppearance.v1.white._PearlEdgeStart",
+            "value": "0.052"
+        },
+        {
+            "key": "StockingAppearance.v1.white._PearlEdgeStrength",
+            "value": "0.121"
+        },
+        {
+            "key": "StockingAppearance.v1.white._PearlGlintDensity",
+            "value": "0.95"
+        },
+        {
+            "key": "StockingAppearance.v1.white._PearlGlintIntensity",
+            "value": "3.63"
+        },
+        {
+            "key": "StockingAppearance.v1.white._PearlPullEdgeWidth",
+            "value": "0.0122"
+        },
+        {
+            "key": "StockingAppearance.v1.white._PearlRandomness",
+            "value": "0.843"
+        },
+        {
+            "key": "StockingAppearance.v1.white._PearlScale",
+            "value": "971"
+        },
+        {
+            "key": "StockingAppearance.v1.white._PearlSpecularStrength",
+            "value": "0.51"
+        },
+        {
+            "key": "StockingAppearance.v1.white._PearlStrength",
+            "value": "0.862"
+        },
+        {
+            "key": "StockingAppearance.v1.white._ShadowClipThreshold",
+            "value": "0.081"
+        },
+        {
+            "key": "StockingAppearance.v1.white._SilkSmoothness",
+            "value": "1"
+        },
+        {
+            "key": "StockingAppearance.v1.white._StockingCastShadowStrength",
+            "value": "0.348"
+        },
+        {
+            "key": "StockingAppearance.v1.white._StretchOpacityStrength",
+            "value": "0.861"
+        },
+        {
+            "key": "StockingAppearance.v1.white._TensionNormalBoost",
+            "value": "1.5"
+        },
+        {
+            "key": "StockingAppearance.v1.white._WeaveContrast",
+            "value": "0.025"
+        },
+        {
+            "key": "StockingAppearance.v1.white._Wrinkle_Stength",
+            "value": "9"
+        },
+        {
+            "key": "StockingAppearance.v1.white.a",
+            "value": "1"
+        },
+        {
+            "key": "StockingAppearance.v1.white.b",
+            "value": "0.8867923"
+        },
+        {
+            "key": "StockingAppearance.v1.white.g",
+            "value": "0.8867923"
+        },
+        {
+            "key": "StockingAppearance.v1.white.r",
+            "value": "0.8867923"
+        },
+        {
+            "key": "StockingAppearance.v1.white.tearAppearance",
+            "value": "{\"skinNormalStrength\":0.4699999988079071,\"skinNormalEdgeWidth\":1.0,\"skinBulgeHeight\":0.3499999940395355,\"innerEdgeDarkness\":2.0,\"outerEdgeDarkness\":1.0,\"outerEdgeWidth\":5.0,\"runEdgeDarkness\":1.6399999856948853}"
+        },
+        {
+            "key": "StockingAppearance.v1.white.tearEdgeSoftening",
+            "value": "0.85"
+        },
+        {
+            "key": "StockingAppearance.v1.white.tearPreviewTransparency",
+            "value": "3"
+        }
+    ]
+}
