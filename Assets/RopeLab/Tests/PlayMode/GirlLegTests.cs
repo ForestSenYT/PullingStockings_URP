@@ -19,6 +19,147 @@ namespace Forest.RopeLab.Tests
         const string PairMenu = "Tools/Rope Lab/Girl_P 双腿多圈";
 
         [UnityTest]
+        public IEnumerator ContinuousWrapSharesMaterialAndSwitchesBackToClosed()
+        {
+            yield return EditorSceneManager.LoadSceneInPlayMode("Assets/Scene/Girl_P.unity",
+                new LoadSceneParameters(LoadSceneMode.Single));
+            yield return null;
+            yield return null;
+            float capture = Time.captureDeltaTime;
+            Time.captureDeltaTime = 1f/60;
+            try
+            {
+                var views = new SerializedObject(GameObject.Find("Camera View UI").GetComponent("StockingCameraViewSwitcher"));
+                var pull = (Component)views.FindProperty("pulls").GetArrayElementAtIndex(0).objectReferenceValue;
+                var host = new SerializedObject(pull);
+                var camera = (Camera)host.FindProperty("interactionCamera").objectReferenceValue;
+                var original = pull.GetComponent<SkinnedMeshRenderer>().sharedMesh;
+                Assert.IsTrue(EditorApplication.ExecuteMenuItem(PairMenu));
+                var loop = Object.FindAnyObjectByType<LegRopeLoop>();
+                var tube = loop.GetComponent<RopeTubeRenderer>();
+                var ties = loop.transform.GetChild(0).GetComponent<RopeTubeRenderer>();
+                var flax = tube.GetComponent<MeshRenderer>().sharedMaterial;
+                for (int view = 0; view < 2; view++)
+                {
+                    if (view == 1) ((Button)views.FindProperty("secondButton").objectReferenceValue).onClick.Invoke();
+                    for (int i = 0; i < 75; i++) yield return null;
+                    Assert.IsTrue(loop.Continuous);
+                    var band = loop.Band;
+                    var binding = loop.Ties;
+                    Assert.AreEqual(7,band.Count);
+                    Assert.AreEqual(3,binding.Count);
+                    CheckContinuous(tube,band);
+                    CheckContinuous(ties,binding);
+                    CheckProfile(loop);
+                    Assert.AreEqual(binding.Budget.Active,3*loop.TargetLength,.0001);
+                    double before = binding.Budget.Active;
+                    float origin = band.Coordinate(3,0);
+                    loop.heatMap = true;
+                    yield return null;
+                    var material = tube.GetComponent<MeshRenderer>().sharedMaterial;
+                    Assert.AreNotSame(flax,material);
+                    Assert.IsFalse(ShaderUtil.ShaderHasError(material.shader));
+                    var mesh = tube.GetComponent<MeshFilter>().sharedMesh;
+                    Assert.AreEqual(mesh.vertexCount,mesh.colors32.Length);
+                    var points = mesh.vertices;
+                    int stride = tube.sides+1, samples = (points.Length/stride-1)/7;
+                    Vector3 ScreenPoint(int j)
+                    {
+                        int k = j*stride;
+                        var p = (points[k]+points[k+tube.sides/2])*.5f;
+                        return camera.WorldToScreenPoint(tube.transform.TransformPoint(p));
+                    }
+                    int pick = 3*samples+2;
+                    for (int j = pick+1; j < 4*samples-2; j++)
+                        if (ScreenPoint(j).z < ScreenPoint(pick).z) pick = j;
+                    Vector2 pos = ScreenPoint(pick);
+                    Assert.IsTrue(loop.TryGrab(camera,pos,true));
+                    Assert.IsTrue(band.Held);
+                    loop.Drag(pos+((Vector2)(ScreenPoint(pick+1)-ScreenPoint(pick-1))).normalized*65);
+                    for (int i = 0; i < 25; i++) yield return null;
+                    Assert.Greater(Mathf.Abs(band.Coordinate(3,0)-origin),.0001f);
+                    Assert.AreEqual(band.Coordinate(3,0),mesh.uv[3*samples*stride].y*tube.repeatLength,.00001f);
+                    Assert.AreEqual(before,binding.Budget.Active,.00001);
+                    loop.Release();
+                    Assert.IsFalse(band.Held);
+                    var rig = pull.GetComponentInParent<Animator>();
+                    CheckBindingDrag(loop,ties,camera,rig,view == 1);
+                    CheckAlongBinding(loop,ties,camera);
+                    loop.heatMap = false;
+                    loop.released = loop.hideRope = true;
+                    for (int i = 0; i < 100; i++) yield return null;
+                    Assert.Greater(binding.Budget.Active,before+.005);
+                    Assert.AreSame(flax,tube.GetComponent<MeshRenderer>().sharedMaterial);
+                    loop.released = loop.hideRope = false;
+                    loop.testMotion = true;
+                    for (int i = 0; i < 60; i++) yield return null;
+                    Assert.Greater(loop.RequestedSpan-loop.ActualSpan,.02f);
+                    CheckContinuous(tube,band);
+                    CheckContinuous(ties,binding);
+                    loop.testMotion = false;
+                    loop.continuous = false;
+                    yield return null;
+                    Assert.IsFalse(loop.Continuous);
+                    Assert.IsFalse(loop.Dragging);
+                    loop.continuous = true;
+                    yield return null;
+                    Assert.AreNotSame(band,loop.Band);
+                }
+                Assert.IsTrue(EditorApplication.ExecuteMenuItem(PairMenu));
+                yield return null;
+                Assert.AreSame(original,pull.GetComponent<SkinnedMeshRenderer>().sharedMesh);
+            }
+            finally
+            {
+                Time.captureDeltaTime = capture;
+                if (Object.FindAnyObjectByType<LegRopeLoop>()) EditorApplication.ExecuteMenuItem(PairMenu);
+            }
+        }
+
+        static void CheckAlongBinding(LegRopeLoop loop, RopeTubeRenderer tube, Camera camera)
+        {
+            var v = tube.GetComponent<MeshFilter>().sharedMesh.vertices;
+            int stride = tube.sides+1;
+            int n = (v.Length/stride-1)/3;
+            Vector3 At(int i) => camera.WorldToScreenPoint(tube.transform.TransformPoint(
+                (v[i*stride]+v[i*stride+tube.sides/2])*.5f));
+            int pick = n+1;
+            for (int i = pick+1; i < 2*n; i++) if (At(i).z < At(pick).z) pick = i;
+            Vector2 point = At(pick);
+            Assert.IsTrue(loop.TryGrab(camera,point,true));
+            Assert.IsTrue(loop.Ties.Held);
+            float original = loop.Ties.Coordinate(1,.5f);
+            double primary = loop.Band.Budget.Active;
+            loop.Drag(point+((Vector2)(At(pick+1)-At(pick-1))).normalized*18);
+            for (int i = 0; i < 24; i++) loop.Advance(1f/60);
+            Assert.Greater(Mathf.Abs(original-loop.Ties.Coordinate(1,.5f)),.0001f);
+            Assert.AreEqual(primary,loop.Band.Budget.Active,.00001);
+            loop.Release();
+        }
+
+        static void CheckContinuous(RopeTubeRenderer tube, RopeInstance rope)
+        {
+            var mesh = tube.GetComponent<MeshFilter>().sharedMesh;
+            int stride = tube.sides+1, count = mesh.vertexCount/stride-1;
+            Assert.AreEqual(0,count%rope.Count);
+            Assert.AreEqual(count*tube.sides*6,mesh.triangles.Length);
+            var uv = mesh.uv;
+            var v = mesh.vertices;
+            Vector3 Center(int i) => (v[i*stride]+v[i*stride+tube.sides/2])*.5f;
+            float peak = 0;
+            for (int i = 1; i <= count; i++)
+            {
+                Assert.Greater(uv[i*stride].y,uv[(i-1)*stride].y);
+                if (i < count) peak = Mathf.Max(peak,Vector3.Angle(Center(i)-Center(i-1),Center(i+1)-Center(i)));
+            }
+            Assert.AreEqual(rope.Budget.Active,uv.Last().y*tube.repeatLength,.00001);
+            Assert.AreEqual(rope.Budget.Total,Enumerable.Range(0,rope.Count).Sum(i => rope.Read(i).rest)+rope.Budget.Reserve,.00001);
+            TestContext.WriteLine($"Continuous {rope.Count}: sharpest bend {peak:F1} deg, strain [%] "+
+                string.Join(", ",Enumerable.Range(0,rope.Count).Select(i => (100*rope.Read(i).strain).ToString("F2"))));
+            Assert.Less(peak,35);
+        }
+
+        [UnityTest]
         public IEnumerator PairedWrapFollowsBothLegsAndClosesEveryTurn()
         {
             yield return EditorSceneManager.LoadSceneInPlayMode("Assets/Scene/Girl_P.unity",
@@ -41,6 +182,8 @@ namespace Forest.RopeLab.Tests
                 Assert.IsTrue(EditorApplication.ExecuteMenuItem(PairMenu));
                 var loop = Object.FindAnyObjectByType<LegRopeLoop>();
                 Assert.IsTrue(loop && loop.Paired);
+                // Keep the original closed-loop checks as the A/B reference.
+                loop.continuous = false;
                 for (int view = 0; view < 2; view++)
                 {
                     if (view == 1) ((Button)views.FindProperty("secondButton").objectReferenceValue).onClick.Invoke();
@@ -216,7 +359,7 @@ namespace Forest.RopeLab.Tests
                     loop.Drag(camera.WorldToScreenPoint(front+across*(.015f*Mathf.Cos(frame*.09f))));
                     loop.Advance(1f/60);
                     if (frame%5 == 0)
-                        penetration = Mathf.Max(penetration,CheckCrossings(loop.GetComponent<RopeTubeRenderer>(),cinch,lateral));
+                        penetration = Mathf.Max(penetration,CheckCrossings(loop.GetComponent<RopeTubeRenderer>(),cinch,lateral,loop.Continuous));
                 }
             }
             finally
@@ -230,7 +373,7 @@ namespace Forest.RopeLab.Tests
             Assert.Less(penetration,.0005f);
         }
 
-        static float CheckCrossings(RopeTubeRenderer band, RopeTubeRenderer cinch, Vector3 lateral)
+        static float CheckCrossings(RopeTubeRenderer band, RopeTubeRenderer cinch, Vector3 lateral, bool continuous)
         {
             // Measure the rendered centre lines, including the closed seam and the
             // entire leg arcs. Checking only the solver's free nodes misses the joins.
@@ -250,25 +393,26 @@ namespace Forest.RopeLab.Tests
             var rings = Centers(cinch,out float t);
             int stride = rings.Length/3, turn = turns.Length/7;
             float worst = 0;
-            for (int i = 0; i < rings.Length; i++)
+            for (int i = 0; i < rings.Length-1; i++)
             {
-                if ((i+1)%stride == 0) continue;
+                if (!continuous && (i+1)%stride == 0) continue;
                 Vector3 p = rings[i], q = rings[i+1];
                 float Gap(Vector3 a, Vector3 b)
                 {
                     var uv = RopeSolver.Closest(p,q,a,b);
                     return Vector3.Distance(Vector3.Lerp(p,q,uv.x),Vector3.Lerp(a,b,uv.y));
                 }
-                for (int j = (i/stride+1)*stride; j < rings.Length; j++)
+                int next = continuous ? i+stride/2 : (i/stride+1)*stride;
+                for (int j = next; j < rings.Length-1; j++)
                 {
-                    if ((j+1)%stride == 0) continue;
+                    if (!continuous && (j+1)%stride == 0) continue;
                     worst = Mathf.Max(worst,2*t-Gap(rings[j],rings[j+1]));
                 }
                 if (i+stride < rings.Length)
                     Assert.Greater(Vector3.Dot(rings[i+stride]-p,lateral),0);
-                for (int j = 0; j < turns.Length; j++)
+                for (int j = 0; j < turns.Length-1; j++)
                 {
-                    if ((j+1)%turn == 0) continue;
+                    if (!continuous && (j+1)%turn == 0) continue;
                     worst = Mathf.Max(worst,r+t-Gap(turns[j],turns[j+1]));
                 }
             }

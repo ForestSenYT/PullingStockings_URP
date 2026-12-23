@@ -295,6 +295,8 @@ public sealed class GirlLegRopePreview : MonoBehaviour
                 if (mode == Mode.Loop && keys.tabKey.wasPressedThisFrame) loop.rightLeg = !loop.rightLeg;
                 if (loop.Paired && keys.gKey.wasPressedThisFrame) loop.testMotion = !loop.testMotion;
                 if (loop.Paired && keys.dKey.wasPressedThisFrame) debug = !debug;
+                if (loop.Paired && keys.vKey.wasPressedThisFrame) loop.continuous = !loop.continuous;
+                if (loop.Paired && keys.tKey.wasPressedThisFrame && loop.Continuous) loop.heatMap = !loop.heatMap;
                 if (keys.spaceKey.wasPressedThisFrame) loop.released = !loop.released;
                 if (keys.hKey.wasPressedThisFrame) loop.hideRope = !loop.hideRope;
                 if (keys.rKey.wasPressedThisFrame) fittedLeg = -1;
@@ -323,7 +325,7 @@ public sealed class GirlLegRopePreview : MonoBehaviour
         bool begin = mouse.leftButton.wasPressedThisFrame && (!EventSystem.current || !EventSystem.current.IsPointerOverGameObject());
         if (loop)
         {
-            if (begin) loop.TryGrab(view,position);
+            if (begin) loop.TryGrab(view,position,keys != null && keys.shiftKey.isPressed);
             if (loop.Dragging) loop.Drag(position);
             return;
         }
@@ -335,7 +337,7 @@ public sealed class GirlLegRopePreview : MonoBehaviour
     {
         if (loop)
         {
-            if (fittedLeg != SelectedLeg)
+            if (fittedLeg != SelectedLeg || loop.Paired && loop.Continuous != loop.continuous)
             {
                 try { FitLoop(); }
                 catch { StopTest(); throw; }
@@ -381,6 +383,28 @@ public sealed class GirlLegRopePreview : MonoBehaviour
         }
     }
 
+    static void DrawTransport(RopeInstance rope, string title, float y)
+    {
+        var budget = rope.Budget;
+        var rect = new Rect(Screen.width-272,y,260,74+rope.Count*20);
+        GUI.Box(rect,GUIContent.none);
+        float x = rect.x+10;
+        GUI.Label(new Rect(x,y+4,244,20),$"{title}   {budget.Active*1000:F1} mm   + {budget.Reserve*1000:F1} stored");
+        GUI.Label(new Rect(x,y+22,244,20),$"Reel {budget.Granted*1000:+0.00;-0.00;0} mm/step    {budget.Limit}");
+        GUI.Label(new Rect(x,y+42,244,20),"Turn         Strain           Slip at end (mm)");
+        for (int i = 0; i < rope.Count; i++)
+        {
+            var d = rope.Read(i);
+            float row = y+64+20*i;
+            GUI.DrawTexture(new Rect(x,row+4,14,10),Texture2D.whiteTexture,ScaleMode.StretchToFill,
+                true,0,LegRopeLoop.HeatColor(d.Tension),0,2);
+            GUI.Label(new Rect(x+20,row,28,20),(i+1).ToString());
+            GUI.Label(new Rect(x+57,row,72,20),d.strain.ToString("P2"));
+            GUI.Label(new Rect(x+133,row,110,20),i+1 == rope.Count ? "end" :
+                $"{d.transfer*1000:+0.00;-0.00;0}  {(d.sliding ? "slide" : "stick")}");
+        }
+    }
+
     void OnGUI()
     {
         if (Event.current.type != EventType.Repaint) return;
@@ -391,8 +415,15 @@ public sealed class GirlLegRopePreview : MonoBehaviour
                 ? $"Drag strand    G motion {(loop.testMotion ? "on" : "off")}    {loop.Contacts} contacts    Span {loop.RequestedSpan*1000:F0} → {loop.ActualSpan*1000:F0} mm\n" +
                   $"Center loop {loop.BindingLength*1000:F1} mm    Target {loop.TargetLength*1000:F1} mm    Load {loop.BindingLoad:P0}    D section\n"
                 : "Tab switch leg    ";
-            GUI.Box(new Rect((Screen.width-514)*.5f,12,514,loop.Paired ? 80 : 45),
-                $"{label} {(calf ? "calf" : "thigh")}    Pressure {loop.Pressure:P0}    [ ] adjust    Space release/tighten\n{info}H show/hide rope    R refit    Backspace exit");
+            string path = !loop.Paired ? "" : loop.Continuous ?
+                "\nV continuous → closed    Shift + drag along rope    T strain" : "\nV closed → continuous";
+            GUI.Box(new Rect((Screen.width-514)*.5f,12,514,loop.Paired ? 98 : 45),
+                $"{label} {(calf ? "calf" : "thigh")}    Pressure {loop.Pressure:P0}    [ ] adjust    Space release/tighten\n{info}H show/hide rope    R refit    Backspace exit{path}");
+            if (loop.Continuous && loop.heatMap)
+            {
+                DrawTransport(loop.Band,"Band",118);
+                DrawTransport(loop.Ties,"Ties",338);
+            }
             if (loop.Paired && debug) DrawSection();
             return;
         }

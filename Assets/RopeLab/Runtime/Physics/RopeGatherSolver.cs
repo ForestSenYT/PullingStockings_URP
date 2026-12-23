@@ -18,7 +18,7 @@ namespace Forest.Ropes
         const float MainRadius = RopeBundleSolver.Diameter*.5f, TieRadius = RopeBundleSolver.TieDiameter*.5f;
         const int Planes = 9;
         NativeArray<float3> guides, x, previous, velocity, bendLambda, lastGuide;
-        NativeArray<float> rest, lambda, slide;
+        NativeArray<float> rest, lambda, slide, turnScale;
         NativeArray<float4> wall;
         NativeList<int2> pairs;
         readonly int arcSamples;
@@ -69,6 +69,7 @@ namespace Forest.Ropes
             lastGuide = new NativeArray<float3>(capacity,Allocator.Persistent);
             slide = new NativeArray<float>(capacity,Allocator.Persistent);
             rest = new NativeArray<float>(Count,Allocator.Persistent);
+            turnScale = new NativeArray<float>(RopeBundleSolver.Rows+Rings,Allocator.Persistent);
             lambda = new NativeArray<float>(Count,Allocator.Persistent);
             lower = new NativeArray<float3>(Count,Allocator.Persistent);
             upper = new NativeArray<float3>(Count,Allocator.Persistent);
@@ -88,6 +89,7 @@ namespace Forest.Ropes
             lastGuide.Dispose();
             slide.Dispose();
             rest.Dispose();
+            turnScale.Dispose();
             lambda.Dispose();
             lower.Dispose();
             upper.Dispose();
@@ -147,19 +149,30 @@ namespace Forest.Ropes
             seeded = true;
         }
 
-        public void Advance(float dt, float pressure, float3 tieShift, float takeUp, float bending, float friction)
+        public float FittedRingLength(int ring)
+        {
+            if (!seeded) throw new InvalidOperationException("Fit the guides before reading the binding.");
+            return rest[RingStart+ring*RingNodes]*RingNodes;
+        }
+
+        public void Advance(float dt, float pressure, float3 tieShift, float takeUp, float bending, float friction,
+            RopeInstance band = null, RopeInstance ties = null)
         {
             if (!seeded) Seed();
             remainder += clamp(dt,0,8*Step);
             int ticks = (int)floor(remainder/Step);
             if (ticks == 0) return;
             remainder -= ticks*Step;
+            for (int i = 0; i < RopeBundleSolver.Rows; i++)
+                turnScale[i] = band?.Scale(i) ?? 1;
+            for (int i = 0; i < Rings; i++)
+                turnScale[RopeBundleSolver.Rows+i] = ties?.Scale(i) ?? (1-clamp(takeUp,0,.36f)*saturate(pressure));
             var job = new GatherJob
             {
                 positions=x, previous=previous, velocity=velocity, rest=rest, lambda=lambda,
                 bendLambda=bendLambda, guides=guides, lastGuide=lastGuide, wall=wall,
                 pairs=pairs, lower=lower, upper=upper, stats=stats, ticks=ticks, arcSamples=arcSamples, slide=slide,
-                pressure=saturate(pressure), takeUp=clamp(takeUp,0,.36f),
+                pressure=saturate(pressure), turnScale=turnScale,
                 bending=saturate(bending), friction=saturate(friction), tieShift=tieShift
             };
             job.Run();
@@ -182,12 +195,12 @@ namespace Forest.Ropes
             public NativeArray<float3> positions, previous, velocity, bendLambda, lastGuide, lower, upper;
             [ReadOnly] public NativeArray<float3> guides;
             [ReadOnly] public NativeArray<float4> wall;
-            [ReadOnly] public NativeArray<float> rest;
+            [ReadOnly] public NativeArray<float> rest, turnScale;
             public NativeArray<float> lambda, slide;
             public NativeList<int2> pairs;
             public NativeArray<Stats> stats;
             public int ticks, arcSamples;
-            public float pressure, takeUp, bending, friction;
+            public float pressure, bending, friction;
             public float3 tieShift;
 
             public void Execute()
@@ -304,9 +317,9 @@ namespace Forest.Ropes
             // material from the fitted side as the character opens the stance.
             float Target(int i, int j)
             {
-                if (i >= RingStart) return rest[i]*(1-takeUp*pressure);
+                if (i >= RingStart) return rest[i]*turnScale[RopeBundleSolver.Rows+(i-RingStart)/RingNodes];
                 float guide = distance(lastGuide[i],lastGuide[j]);
-                return lerp(guide,min(guide,rest[i]),pressure);
+                return lerp(guide,min(guide,rest[i]),pressure)*turnScale[i/(2*SpanNodes)];
             }
 
             void Stretch(int i, int j)

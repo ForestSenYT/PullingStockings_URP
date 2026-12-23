@@ -24,11 +24,24 @@ namespace Forest.RopeLab
             Rows*2*(Half+ShoulderEdges*(Detail-1)),Allocator.Persistent);
         readonly NativeArray<float3> smoothTies = new NativeArray<float3>(
             Bindings*BindingSamples*Detail,Allocator.Persistent);
+        public ContinuousWrapPath Band { get; }
+        public ContinuousWrapPath Ties { get; }
+        float materialTime;
+
+        public PairedRopeWrap(bool continuous)
+        {
+            if (!continuous) return;
+            // Join on the rear of the fitted arc, away from the solved shoulders.
+            Band = new ContinuousWrapPath(smoothBand.Length,Rows,46,13);
+            Ties = new ContinuousWrapPath(smoothTies.Length,Bindings,BindingSamples*Detail/2,12);
+        }
 
         public void Dispose()
         {
             smoothBand.Dispose();
             smoothTies.Dispose();
+            Band?.Dispose();
+            Ties?.Dispose();
         }
 
         // Interval for the centre of the three bindings, measured from the first leg.
@@ -58,7 +71,8 @@ namespace Forest.RopeLab
 
         public void Advance(RopeSection a, RopeSection b, float pressure, RopeBundleSolver solver,
             RopeGatherSolver gather, float dt, float tightness, float takeUp, float bending, float friction,
-            NativeArray<float3> turns, NativeArray<float3> ties, RopeTubeRenderer band, RopeTubeRenderer binding, bool hidden)
+            NativeArray<float3> turns, NativeArray<float3> ties, RopeTubeRenderer band, RopeTubeRenderer binding,
+            bool hidden, bool heat, float bandTakeUp)
         {
             Quaternion qa = a.Frame, qb = b.Frame;
             Vector3 ca = a.Center, cb = b.Center;
@@ -112,7 +126,21 @@ namespace Forest.RopeLab
             // Reduce additional space between turns before forcing an outer turn through a wall.
             shift.x = Mathf.Max(shift.x,Mathf.Min(0,(room.x-actual)/pitch));
             shift.z = Mathf.Min(shift.z,Mathf.Max(0,(room.y-actual)/pitch));
-            gather.Advance(dt,tightness,shift,takeUp,bending,friction);
+            // Use the last solved lengths. The next gather projection consumes
+            // only granted rest lengths, never the unclamped take-up command.
+            if (Band?.Rope != null)
+            {
+                const float step = RopeGatherSolver.Step;
+                materialTime += Mathf.Clamp(dt,0,8*step);
+                int ticks = Mathf.FloorToInt(materialTime/step);
+                materialTime -= ticks*step;
+                for (int i = 0; i < ticks; i++)
+                {
+                    Band.Rope.Step(Band.Rope.Budget.Fitted*(1-bandTakeUp*tightness),step,friction,tightness);
+                    Ties.Rope.Step(Ties.Rope.Budget.Fitted*(1-takeUp*tightness),step,friction,tightness);
+                }
+            }
+            gather.Advance(dt,tightness,shift,takeUp,bending,friction,Band?.Rope,Ties?.Rope);
             for (int s = 0; s < RopeGatherSolver.Spans; s++)
             {
                 for (int i = 0; i < RopeGatherSolver.SpanNodes; i++)
@@ -121,13 +149,24 @@ namespace Forest.RopeLab
                 for (int i = 0; i < Arc; i++)
                     solver.Push(s/2,(s%2)*Half+i,gather.TakeSlide(RopeGatherSolver.Count+s*Arc+i));
             }
-            if (hidden) return;
+            if (hidden && Band == null) return;
             for (int s = 0; s < RopeGatherSolver.Spans; s++)
             for (int i = 1; i < RopeGatherSolver.SpanNodes-1; i++)
                 turns[SpanIndex(s,i)] = middle + frame*(Vector3)(pitch*gather.Position(s*RopeGatherSolver.SpanNodes+i));
             for (int i = 0; i < ties.Length; i++)
                 ties[i] = middle + frame*(Vector3)(pitch*gather.Position(RopeGatherSolver.RingStart+i));
 
+            Refine(turns,smoothBand,TurnSamples,pitch);
+            Refine(ties,smoothTies,BindingSamples,pitch);
+            if (Band != null)
+            {
+                Band.Update(smoothBand,null,pitch);
+                Ties.Update(smoothTies,gather,pitch,Band,across);
+                if (hidden) return;
+                Band.Draw(band,radius,down,heat);
+                Ties.Draw(binding,pitch*RopeBundleSolver.TieDiameter*.5f,across,heat);
+                return;
+            }
             // Keep an integral, constant number of texture repeats as the loops tighten.
             if (bandLength == 0)
             {
@@ -136,8 +175,6 @@ namespace Forest.RopeLab
                 for (int i = 0; i < BindingSamples; i++)
                     bindingLength += math.distance(ties[i],ties[(i+1)%BindingSamples]);
             }
-            Refine(turns,smoothBand,TurnSamples,pitch);
-            Refine(ties,smoothTies,BindingSamples,pitch);
             band.Render(smoothBand,radius,bandLength,down,Rows);
             binding.Render(smoothTies,pitch*RopeBundleSolver.TieDiameter*.5f,bindingLength,across,Bindings);
         }

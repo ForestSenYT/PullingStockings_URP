@@ -32,6 +32,10 @@ namespace Forest.RopeLab
             // This sample advances Animator and rope together for single-step/replay.
             Home();
             Restart(false);
+#if UNITY_STANDALONE && !UNITY_EDITOR
+            if (System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-ropeBaseline") >= 0)
+                gameObject.AddComponent<RopeBaseline>().Begin(this);
+#endif
         }
 
         public void Restart(bool replay)
@@ -45,7 +49,7 @@ namespace Forest.RopeLab
             ContactCount = 0;
         }
 
-        void Sample(int tick)
+        internal void Sample(int tick)
         {
             animator.Play(cycle, 0, (tick % CycleTicks) / (float)CycleTicks);
             animator.Update(0);

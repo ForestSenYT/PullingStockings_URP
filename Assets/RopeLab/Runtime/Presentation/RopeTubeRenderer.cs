@@ -12,6 +12,7 @@ namespace Forest.Ropes
         Mesh mesh;
         Vector3[] vertices, normals;
         Vector2[] uv, circle;
+        Color32[] colors;
         float[] distances;
         int[] indices;
         int rings, edges, paths;
@@ -20,9 +21,13 @@ namespace Forest.Ropes
         // For a closed curve the caller supplies unique points and the normal of its reference plane.
         // Duplicate the first ring for the UV seam, using the same tangent and frame on both sides.
         public void Render(NativeArray<float3> positions, float radius, float restLength, Vector3 loopAxis = default,
-            int pathCount = 1)
+            int pathCount = 1, float[] materialMetres = null, Color32[] heat = null)
         {
-            bool closed = loopAxis.sqrMagnitude > 1e-8f;
+            bool oriented = loopAxis.sqrMagnitude > 1e-8f;
+            bool closed = oriented && materialMetres == null;
+            if (materialMetres != null && (materialMetres.Length != positions.Length || pathCount != 1) ||
+                heat != null && heat.Length != positions.Length)
+                throw new System.ArgumentException("Continuous paths require one material coordinate per sample.");
             if (pathCount < 1 || positions.Length % pathCount != 0)
                 throw new System.ArgumentException("Tube paths need an equal number of samples.");
             int count = positions.Length / pathCount;
@@ -45,12 +50,13 @@ namespace Forest.Ropes
                     for (int k = 1; k < rings; k++)
                         distances[k] = distances[k-1] + math.distance(positions[start+k-1],positions[start+k%count]);
                 float v = closed ? distances[i] / Mathf.Max(1e-6f,distances[rings-1]) : (float)i/(rings-1);
+                float tex = materialMetres == null ? v*repeats : materialMetres[i]/Mathf.Max(.001f,repeatLength);
                 Vector3 p = positions[start + i % count];
                 int next = closed ? (i+1)%count : Mathf.Min(i+1,count-1);
                 int prior = closed ? (i+count-1)%count : Mathf.Max(i-1,0);
                 Vector3 tangent = positions[start+next] - positions[start+prior];
                 tangent = tangent.sqrMagnitude < 1e-10f ? previous : tangent.normalized;
-                if (closed) normal = loopAxis;
+                if (oriented) normal = loopAxis;
                 else if (i != 0 && Vector3.Dot(previous,tangent) > -.9999f)
                     normal = Quaternion.FromToRotation(previous, tangent) * normal;
                 normal = Vector3.ProjectOnPlane(normal, tangent);
@@ -66,12 +72,14 @@ namespace Forest.Ropes
                     Vector3 radial = circle[j].x * normal + circle[j].y * bitangent;
                     vertices[k] = inv.MultiplyPoint3x4(p + radius * radial);
                     normals[k] = nrm.MultiplyVector(radial).normalized;
-                    uv[k] = new Vector2((float)j / edges, v*repeats);
+                    uv[k] = new Vector2((float)j / edges, tex);
+                    if (heat != null) colors[k] = heat[i];
                 }
             }
             mesh.vertices = vertices;
             mesh.normals = normals;
             mesh.uv = uv;
+            if (heat != null) mesh.colors32 = colors;
             if (mesh.subMeshCount == 0 || mesh.GetIndexCount(0) == 0) mesh.triangles = indices;
             mesh.RecalculateBounds();
         }
@@ -92,6 +100,7 @@ namespace Forest.Ropes
             mesh.indexFormat = vertices.Length > 65535 ? UnityEngine.Rendering.IndexFormat.UInt32 : UnityEngine.Rendering.IndexFormat.UInt16;
             normals = new Vector3[vertices.Length];
             uv = new Vector2[vertices.Length];
+            colors = new Color32[vertices.Length];
             circle = new Vector2[edges+1];
             distances = new float[rings];
             indices = new int[paths*(rings-1)*edges*6];

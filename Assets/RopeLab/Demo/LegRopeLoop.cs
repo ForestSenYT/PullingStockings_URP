@@ -28,11 +28,19 @@ namespace Forest.RopeLab
         [Range(0,1)] public float bending = .61f;
         [Tooltip("中央绳段之间的切向摩擦。")]
         [Range(0,1)] public float friction = .38f;
+        [Tooltip("使用两条连续绳。切换时重新贴合并清除滑移历史。")]
+        public bool continuous = true;
+        [Range(0,.08f)] public float bandTakeUp = .04f;
+        public bool heatMap;
+        public RopeInstance Band => wrap?.Band?.Rope;
+        public RopeInstance Ties => wrap?.Ties?.Rope;
+        public bool Continuous => Band != null;
+        public static Color32 HeatColor(float strain) => ContinuousWrapPath.Tint(strain);
         public int Contacts => (bundle?.Contacts ?? 0) + (gather?.Current.contacts ?? 0);
         public float BindingLength => gather == null ? 0 : gather.Current.length*first.Pitch;
         public float TargetLength => gather == null ? 0 : gather.Current.target*first.Pitch;
         public float BindingLoad => gather?.Load ?? 0;
-        public bool Dragging => bundle != null && bundle.Dragging;
+        public bool Dragging => materialGrab != null || bundle != null && bundle.Dragging;
         public float RequestedSpan => limit?.Requested ?? 0;
         public float ActualSpan => limit?.Actual ?? 0;
         public float Pressure { get; private set; }
@@ -54,7 +62,8 @@ namespace Forest.RopeLab
         MeshRenderer tubeRenderer, knotRenderer;
         RopeImprint skin, cloth;
         float renderedPressure;
-        Material flax;
+        Material flax, heat;
+        RopeInstance materialGrab;
 
         public void Fit(Transform anchor, Vector3 center, Vector3 axis, Vector3 otherCenter,
             Vector3 cameraPosition, SkinnedMeshRenderer body, SkinnedMeshRenderer stocking)
@@ -110,7 +119,7 @@ namespace Forest.RopeLab
                 if (Paired)
                 {
                     gather = new RopeGatherSolver(PairedRopeWrap.Arc);
-                    wrap = new PairedRopeWrap();
+                    wrap = new PairedRopeWrap(continuous);
                 }
                 float width = Mathf.Clamp(imprintWidth,.6f,1f);
                 skin = new RopeImprint(body,width,false,sections);
@@ -144,8 +153,21 @@ namespace Forest.RopeLab
             tubeRenderer.enabled = knotRenderer.enabled = !hideRope;
             if (Paired)
             {
+                if (heatMap && Continuous && !heat)
+                {
+                    var shader = UnityEditor.AssetDatabase.LoadAssetAtPath<Shader>("Assets/RopeLab/Stage/RopeTension.shader");
+                    if (shader && shader.isSupported) heat = new Material(shader) { name = "Rope Lab • Strain" };
+                    else
+                    {
+                        heatMap = false;
+                        Debug.LogWarning("Rope Lab 张力着色器不可用，继续使用原绳材质。");
+                    }
+                }
+                var display = heatMap && Continuous ? heat : flax;
+                if (tubeRenderer.sharedMaterial != display)
+                    tubeRenderer.sharedMaterial = knotRenderer.sharedMaterial = display;
                 wrap.Advance(first,second,indentation,bundle,gather,dt,Pressure,takeUp,bending,
-                    friction,points,path,tube,knot,hideRope);
+                    friction,points,path,tube,knot,hideRope,heatMap,bandTakeUp);
                 return;
             }
             var rotation = first.Frame;
@@ -172,7 +194,12 @@ namespace Forest.RopeLab
         Vector3 Surface(int i) => first.Surface(0,i,Pressure);
 
         public void RestorePose() => limit?.Restore();
-        public void Release() => bundle?.Release();
+        public void Release()
+        {
+            bundle?.Release();
+            materialGrab?.Release();
+            materialGrab = null;
+        }
 
         // YZ section through the middle binding. Values are in strand pitches.
         public bool ReadSection(Vector2[] spans, Vector2[] ring)
@@ -202,17 +229,40 @@ namespace Forest.RopeLab
             return true;
         }
 
-        public bool TryGrab(Camera view, Vector2 screen)
+        public bool TryGrab(Camera view, Vector2 screen, bool along = false)
         {
             if (!Ready || !Paired || hideRope || !view) return false;
+            Release();
             float depth = view.WorldToScreenPoint(Center).z;
             float best = float.PositiveInfinity;
             int hit = -1;
             bool binding = false;
             Vector3 world = default;
-            Pick(points,PairedRopeWrap.TurnSamples,false);
-            Pick(path,PairedRopeWrap.BindingSamples,true);
+            if (along && Continuous)
+            {
+                Pick(wrap.Band.Points,0,false);
+                Pick(wrap.Ties.Points,0,true);
+            }
+            else
+            {
+                Pick(points,PairedRopeWrap.TurnSamples,false);
+                Pick(path,PairedRopeWrap.BindingSamples,true);
+            }
             if (hit < 0) return false;
+            if (along && Continuous)
+            {
+                var route = binding ? wrap.Ties : wrap.Band;
+                hit = Mathf.Min(hit,route.Points.Length-2);
+                Vector3 tangent = (Vector3)(route.Points[hit+1]-route.Points[Mathf.Max(0,hit-1)]);
+                Vector2 axisScreen = view.WorldToScreenPoint(world+tangent.normalized*first.Pitch)-view.WorldToScreenPoint(world);
+                if (axisScreen.sqrMagnitude < .04f) return false;
+                dragStart = screen;
+                dragDirection = axisScreen.normalized;
+                dragScale = first.Pitch/axisScreen.magnitude;
+                materialGrab = route.Rope;
+                materialGrab.Grab(hit/route.Samples,Mathf.Clamp01(route.Fraction(hit)));
+                return true;
+            }
             int count = binding ? PairedRopeWrap.BindingSamples : PairedRopeWrap.TurnSamples;
             int turn = hit/count, sample = hit%count;
             Vector3 axis = binding ? (second.Center-first.Center).normalized : Axis;
@@ -228,9 +278,10 @@ namespace Forest.RopeLab
             // Only scan projected segments on mouse-down. Prefer the front strand at crossings.
             void Pick(NativeArray<float3> curve, int samples, bool isBinding)
             {
-                for (int i = 0; i < curve.Length; i++)
+                int end = samples == 0 ? curve.Length-1 : curve.Length;
+                for (int i = 0; i < end; i++)
                 {
-                    int next = (i+1)%samples == 0 ? i+1-samples : i+1;
+                    int next = samples != 0 && (i+1)%samples == 0 ? i+1-samples : i+1;
                     Vector3 a = view.WorldToScreenPoint(curve[i]), b = view.WorldToScreenPoint(curve[next]);
                     if (a.z <= 0 || b.z <= 0) continue;
                     Vector2 edge = b-a;
@@ -248,7 +299,10 @@ namespace Forest.RopeLab
 
         public void Drag(Vector2 screen)
         {
-            if (Dragging) bundle.Drag(dragInitial+Vector2.Dot(screen-dragStart,dragDirection)*dragScale);
+            if (!Dragging) return;
+            float delta = Vector2.Dot(screen-dragStart,dragDirection)*dragScale;
+            if (materialGrab != null) materialGrab.Drag(delta);
+            else bundle.Drag(dragInitial+delta);
         }
 
         // Small decorative trefoil at the join. Its over/under crossings are part of the mesh only.
@@ -268,6 +322,7 @@ namespace Forest.RopeLab
 
         void ClearFit()
         {
+            Release();
             RestorePose();
             limit = null;
             bundle = null;
@@ -285,7 +340,11 @@ namespace Forest.RopeLab
         }
 
         void OnDisable() => ClearFit();
-        void OnDestroy() { if (flax) Destroy(flax); }
+        void OnDestroy()
+        {
+            if (flax) Destroy(flax);
+            if (heat) Destroy(heat);
+        }
     }
 }
 #endif
