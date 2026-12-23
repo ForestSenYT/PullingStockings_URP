@@ -22,7 +22,16 @@ namespace Forest.RopeLab
         public bool rightLeg;
         [Tooltip("双腿模式中预览向外迈步的幅度，G 键切换。")]
         public bool testMotion;
-        public int Contacts => bundle?.Contacts ?? 0;
+        [Tooltip("双腿模式满收紧时收回的中央绳圈静长比例。")]
+        [Range(0,.36f)] public float takeUp = .28f;
+        [Tooltip("中央绳圈的抗弯强度。")]
+        [Range(0,1)] public float bending = .61f;
+        [Tooltip("中央绳段之间的切向摩擦。")]
+        [Range(0,1)] public float friction = .38f;
+        public int Contacts => (bundle?.Contacts ?? 0) + (gather?.Current.contacts ?? 0);
+        public float BindingLength => gather == null ? 0 : gather.Current.length*first.Pitch;
+        public float TargetLength => gather == null ? 0 : gather.Current.target*first.Pitch;
+        public float BindingLoad => gather?.Load ?? 0;
         public bool Dragging => bundle != null && bundle.Dragging;
         public float RequestedSpan => limit?.Requested ?? 0;
         public float ActualSpan => limit?.Actual ?? 0;
@@ -35,6 +44,8 @@ namespace Forest.RopeLab
 
         RopeSection first, second;
         RopeBundleSolver bundle;
+        RopeGatherSolver gather;
+        PairedRopeWrap wrap;
         LegPairLimit limit;
         Vector2 dragStart, dragDirection;
         float dragScale, dragInitial;
@@ -96,6 +107,11 @@ namespace Forest.RopeLab
             }
             try
             {
+                if (Paired)
+                {
+                    gather = new RopeGatherSolver(PairedRopeWrap.Arc);
+                    wrap = new PairedRopeWrap();
+                }
                 float width = Mathf.Clamp(imprintWidth,.6f,1f);
                 skin = new RopeImprint(body,width,false,sections);
                 cloth = new RopeImprint(stocking,width,true,sections);
@@ -117,16 +133,19 @@ namespace Forest.RopeLab
             if (hideRope) Release();
             if (Paired)
             {
-                limit?.Apply(dt,Pressure,bundle.Compression,testMotion);
-                bundle.Advance(dt,Pressure,limit?.Load ?? 0);
+                limit?.Apply(dt,Pressure,BindingLoad,testMotion);
+                bundle.Advance(dt,BindingLoad,limit?.Load ?? 0);
             }
-            float indentation = Mathf.Clamp01(Pressure + (limit?.Load ?? 0)*.12f);
+            // Feed back only a bounded, filtered load from the previous step. Release
+            // always returns to the unmodified surface, including during drag.
+            float indentation = Paired ? Mathf.Clamp01(Pressure*(.9f+.14f*BindingLoad+.12f*(limit?.Load ?? 0))) : Pressure;
             skin.SetPressure(indentation);
             cloth.SetPressure(indentation);
             tubeRenderer.enabled = knotRenderer.enabled = !hideRope;
             if (Paired)
             {
-                if (!hideRope) PairedRopeWrap.Render(first,second,indentation,bundle,points,path,tube,knot);
+                wrap.Advance(first,second,indentation,bundle,gather,dt,Pressure,takeUp,bending,
+                    friction,points,path,tube,knot,hideRope);
                 return;
             }
             var rotation = first.Frame;
@@ -154,6 +173,34 @@ namespace Forest.RopeLab
 
         public void RestorePose() => limit?.Restore();
         public void Release() => bundle?.Release();
+
+        // YZ section through the middle binding. Values are in strand pitches.
+        public bool ReadSection(Vector2[] spans, Vector2[] ring)
+        {
+            if (gather == null) return false;
+            float plane = 0;
+            for (int i = 0; i < RopeGatherSolver.RingNodes; i++)
+            {
+                float3 p = gather.Position(RopeGatherSolver.RingStart+RopeGatherSolver.RingNodes+i);
+                ring[i] = new Vector2(p.y,p.z);
+                plane += p.x/RopeGatherSolver.RingNodes;
+            }
+            for (int s = 0; s < RopeGatherSolver.Spans; s++)
+            {
+                int first = s*RopeGatherSolver.SpanNodes;
+                float best = float.PositiveInfinity;
+                for (int j = first; j < first+RopeGatherSolver.SpanNodes-1; j++)
+                {
+                    float3 a = gather.Position(j), b = gather.Position(j+1);
+                    float3 p = math.lerp(a,b,Mathf.InverseLerp(a.x,b.x,plane));
+                    float error = math.abs(p.x-plane);
+                    if (error >= best) continue;
+                    spans[s] = new Vector2(p.y,p.z);
+                    best = error;
+                }
+            }
+            return true;
+        }
 
         public bool TryGrab(Camera view, Vector2 screen)
         {
@@ -224,6 +271,10 @@ namespace Forest.RopeLab
             RestorePose();
             limit = null;
             bundle = null;
+            wrap?.Dispose();
+            wrap = null;
+            gather?.Dispose();
+            gather = null;
             if (points.IsCreated) points.Dispose();
             if (path.IsCreated) path.Dispose();
             cloth?.Dispose();

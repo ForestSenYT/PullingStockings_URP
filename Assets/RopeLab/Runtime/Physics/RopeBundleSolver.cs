@@ -52,6 +52,18 @@ namespace Forest.Ropes
             return Mathf.LerpUnclamped(slide[start+i],slide[start+(i+1)%columns],u-i);
         }
 
+        // Distribute the reaction to the same two samples used to interpolate Shift.
+        // The next fixed step resolves neighbouring rows before rendering the slide.
+        public void Push(int row, int sample, float amount)
+        {
+            if (amount == 0) return;
+            float u = Column(sample);
+            int i = (int)u, start = row*columns;
+            int a = start+i, b = start+(i+1)%columns;
+            velocity[a] += amount*(1-(u-i));
+            velocity[b] += amount*(u-i);
+        }
+
         public void Grab(bool binding, int turn, int sample)
         {
             if (turn < 0 || turn >= (binding ? Bindings : Rows)) throw new ArgumentOutOfRangeException(nameof(turn));

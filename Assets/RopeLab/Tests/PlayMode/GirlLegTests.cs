@@ -52,6 +52,13 @@ namespace Forest.RopeLab.Tests
                     var cinch = loop.transform.GetChild(0).GetComponent<RopeTubeRenderer>();
                     CheckTurns(band,7);
                     CheckTurns(cinch,3);
+                    TestContext.WriteLine($"Cinch: length={loop.BindingLength*1000:F1} mm, target={loop.TargetLength*1000:F1} mm, load={loop.BindingLoad:F3}");
+                    Assert.Greater(loop.TargetLength,0);
+                    Assert.Greater(loop.BindingLoad,0);
+                    Assert.Less(Mathf.Abs(loop.BindingLength/loop.TargetLength-1),.025f);
+                    float tightLength = loop.BindingLength, tightLoad = loop.BindingLoad;
+                    float repeats = cinch.GetComponent<MeshFilter>().sharedMesh.uv.Last().y;
+                    CheckProfile(loop);
                     var viewport = camera.WorldToViewportPoint(cinch.GetComponent<MeshRenderer>().bounds.center);
                     Assert.That(viewport.x,Is.InRange(0f,1f));
                     Assert.That(viewport.y,Is.InRange(0f,1f));
@@ -59,9 +66,8 @@ namespace Forest.RopeLab.Tests
                     CheckBothSides(band,cloth,body);
                     Assert.Greater(loop.Contacts,0);
                     CheckStrandDrag(loop,band,camera);
-                    CheckBindingDrag(loop,cinch,camera);
-
                     var animator = pull.GetComponentInParent<Animator>();
+                    CheckBindingDrag(loop,cinch,camera,animator,view == 1);
                     var hip = animator.GetBoneTransform(HumanBodyBones.LeftUpperLeg);
                     var knee = animator.GetBoneTransform(HumanBodyBones.LeftLowerLeg);
                     var foot = animator.GetBoneTransform(HumanBodyBones.LeftFoot);
@@ -82,6 +88,9 @@ namespace Forest.RopeLab.Tests
                     TestContext.WriteLine($"View {view}: released={loop.ActualSpan:F4} m");
                     Assert.AreEqual(loop.RequestedSpan,loop.ActualSpan,.0001f);
                     Assert.Greater(loop.ActualSpan-limited,.020f);
+                    Assert.Greater(loop.BindingLength,tightLength*1.15f);
+                    Assert.Less(loop.BindingLoad,tightLoad);
+                    Assert.AreEqual(repeats,cinch.GetComponent<MeshFilter>().sharedMesh.uv.Last().y,.0001f);
                     loop.RestorePose();
                     var unmodified = hip.localRotation;
                     var ankle = foot.localRotation;
@@ -115,6 +124,29 @@ namespace Forest.RopeLab.Tests
             }
         }
 
+        static void CheckProfile(LegRopeLoop loop)
+        {
+            var spans = new Vector2[RopeGatherSolver.Spans];
+            var ring = new Vector2[RopeGatherSolver.RingNodes];
+            Assert.IsTrue(loop.ReadSection(spans,ring));
+            float turn = 0, clearance = float.MaxValue;
+            for (int i = 0; i < ring.Length; i++)
+            {
+                Vector2 p = ring[i], d = ring[(i+1)%ring.Length]-p;
+                Vector2 next = ring[(i+2)%ring.Length]-ring[(i+1)%ring.Length];
+                turn = Mathf.Max(turn,Vector2.Angle(d,next));
+                foreach (Vector2 center in spans)
+                {
+                    Vector2 closest = p+d*Mathf.Clamp01(Vector2.Dot(center-p,d)/d.sqrMagnitude);
+                    clearance = Mathf.Min(clearance,Vector2.Distance(closest,center));
+                }
+            }
+            float contact = .5f*(RopeBundleSolver.Diameter+RopeBundleSolver.TieDiameter);
+            TestContext.WriteLine($"Binding profile: peak turn {turn:F1} degrees, center distance {clearance:F3} pitches");
+            Assert.Less(turn,35);
+            Assert.That(clearance,Is.InRange(contact-.05f,contact+.05f));
+        }
+
         static void CheckStrandDrag(LegRopeLoop loop, RopeTubeRenderer band, Camera camera)
         {
             var mesh = band.GetComponent<MeshFilter>().sharedMesh;
@@ -138,21 +170,19 @@ namespace Forest.RopeLab.Tests
             Assert.IsFalse(loop.Dragging);
         }
 
-        static void CheckBindingDrag(LegRopeLoop loop, RopeTubeRenderer cinch, Camera camera)
+        static void CheckBindingDrag(LegRopeLoop loop, RopeTubeRenderer cinch, Camera camera, Animator rig, bool calf)
         {
             var mesh = cinch.GetComponent<MeshFilter>().sharedMesh;
             var before = mesh.vertices;
             int block = before.Length/3, stride = cinch.sides+1;
             Vector3 Center(Vector3[] vertices, int i) => cinch.transform.TransformPoint(
                 (vertices[i]+vertices[i+cinch.sides/2])*.5f);
-            // Pick the midpoint of the front straight segment of the first binding.
+            // Pick the foremost visible segment. A curved closed loop need not have a long straight edge.
             Vector3 front = default;
             float depth = float.PositiveInfinity;
             for (int i = 0; i < block-stride; i += stride)
             {
-                Vector3 a = Center(before,i), b = Center(before,i+stride);
-                if (Vector3.Distance(a,b) < .02f) continue;
-                Vector3 p = (a+b)*.5f;
+                Vector3 p = (Center(before,i)+Center(before,i+stride))*.5f;
                 float z = camera.WorldToScreenPoint(p).z;
                 if (z >= depth) continue;
                 front = p;
@@ -165,7 +195,84 @@ namespace Forest.RopeLab.Tests
             float move = Vector3.Dot(Center(mesh.vertices,block)-Center(before,block),across);
             TestContext.WriteLine($"Drag: neighbouring binding moved {move*1000:F2} mm");
             Assert.Greater(move,.0005f);
-            loop.Release();
+            // Maintain the sideways pull while closing and staggering the two legs.
+            Transform a = rig.GetBoneTransform(HumanBodyBones.LeftUpperLeg);
+            Transform b = rig.GetBoneTransform(HumanBodyBones.RightUpperLeg);
+            Transform knee = rig.GetBoneTransform(HumanBodyBones.LeftLowerLeg);
+            loop.RestorePose();
+            Quaternion qa = a.rotation, qb = b.rotation;
+            Vector3 lateral = (b.position-a.position).normalized;
+            Vector3 forward = Vector3.Cross(knee.position-a.position,lateral).normalized;
+            float penetration = 0;
+            try
+            {
+                for (int frame = 0; frame <= 80; frame++)
+                {
+                    loop.RestorePose();
+                    float t = Mathf.Sin(frame*Mathf.PI/80);
+                    float angle = t*(calf ? 1.7f : 3.7f);
+                    a.rotation = Quaternion.AngleAxis(angle,forward)*Quaternion.AngleAxis(1.4f*t,lateral)*qa;
+                    b.rotation = Quaternion.AngleAxis(-angle,forward)*Quaternion.AngleAxis(-1.4f*t,lateral)*qb;
+                    loop.Drag(camera.WorldToScreenPoint(front+across*(.015f*Mathf.Cos(frame*.09f))));
+                    loop.Advance(1f/60);
+                    if (frame%5 == 0)
+                        penetration = Mathf.Max(penetration,CheckCrossings(loop.GetComponent<RopeTubeRenderer>(),cinch,lateral));
+                }
+            }
+            finally
+            {
+                loop.Release();
+                loop.RestorePose();
+                a.rotation = qa;
+                b.rotation = qb;
+            }
+            TestContext.WriteLine($"Inward motion: maximum sampled binding overlap {penetration*1000:F3} mm");
+            Assert.Less(penetration,.0005f);
+        }
+
+        static float CheckCrossings(RopeTubeRenderer band, RopeTubeRenderer cinch, Vector3 lateral)
+        {
+            // Measure the rendered centre lines, including the closed seam and the
+            // entire leg arcs. Checking only the solver's free nodes misses the joins.
+            Vector3[] Centers(RopeTubeRenderer tube, out float radius)
+            {
+                var v = tube.GetComponent<MeshFilter>().sharedMesh.vertices;
+                radius = Vector3.Distance(v[0],v[tube.sides/2])*.5f;
+                var points = new Vector3[v.Length/(tube.sides+1)];
+                for (int i = 0; i < points.Length; i++)
+                {
+                    int k = i*(tube.sides+1);
+                    points[i] = tube.transform.TransformPoint((v[k]+v[k+tube.sides/2])*.5f);
+                }
+                return points;
+            }
+            var turns = Centers(band,out float r);
+            var rings = Centers(cinch,out float t);
+            int stride = rings.Length/3, turn = turns.Length/7;
+            float worst = 0;
+            for (int i = 0; i < rings.Length; i++)
+            {
+                if ((i+1)%stride == 0) continue;
+                Vector3 p = rings[i], q = rings[i+1];
+                float Gap(Vector3 a, Vector3 b)
+                {
+                    var uv = RopeSolver.Closest(p,q,a,b);
+                    return Vector3.Distance(Vector3.Lerp(p,q,uv.x),Vector3.Lerp(a,b,uv.y));
+                }
+                for (int j = (i/stride+1)*stride; j < rings.Length; j++)
+                {
+                    if ((j+1)%stride == 0) continue;
+                    worst = Mathf.Max(worst,2*t-Gap(rings[j],rings[j+1]));
+                }
+                if (i+stride < rings.Length)
+                    Assert.Greater(Vector3.Dot(rings[i+stride]-p,lateral),0);
+                for (int j = 0; j < turns.Length; j++)
+                {
+                    if ((j+1)%turn == 0) continue;
+                    worst = Mathf.Max(worst,r+t-Gap(turns[j],turns[j+1]));
+                }
+            }
+            return worst;
         }
 
         static void CheckTurns(RopeTubeRenderer tube, int turns)
@@ -177,6 +284,7 @@ namespace Forest.RopeLab.Tests
             Assert.AreEqual(0,v.Length%(turns*stride));
             Assert.AreEqual(turns*(block/stride-1)*tube.sides*6,mesh.triangles.Length);
             Vector3 Center(int i) => (v[i]+v[i+tube.sides/2])*.5f;
+            float peak = 0;
             for (int i = 0; i < turns; i++)
             {
                 int first = i*block, last = first+block-stride;
@@ -186,13 +294,18 @@ namespace Forest.RopeLab.Tests
                 float min = float.PositiveInfinity, max = 0;
                 for (int k = first; k < last; k += stride)
                 {
-                    float density = (uv[k+stride].y-uv[k].y)/Vector3.Distance(Center(k),Center(k+stride));
+                    Vector3 p = Center(k), prev = Center(k == first ? last-stride : k-stride);
+                    Vector3 edge = Center(k+stride)-p;
+                    peak = Mathf.Max(peak,Vector3.Angle(p-prev,edge));
+                    float density = (uv[k+stride].y-uv[k].y)/edge.magnitude;
                     min = Mathf.Min(min,density);
                     max = Mathf.Max(max,density);
                 }
                 Assert.Greater(min,0);
                 Assert.Less(max/min,1.01f);
             }
+            TestContext.WriteLine($"{turns} turns: peak rendered bend {peak:F1} degrees");
+            Assert.Less(peak,turns == RopeBundleSolver.Bindings ? 16f : 24f);
         }
 
         static void CheckBothSides(RopeTubeRenderer tube, SkinnedMeshRenderer cloth, SkinnedMeshRenderer body)

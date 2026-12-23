@@ -37,7 +37,7 @@ namespace Forest.RopeLab
             changed = false;
         }
 
-        public void Apply(float dt, float pressure, float compression, bool testMotion)
+        public void Apply(float dt, float pressure, float bindingLoad, bool testMotion)
         {
             Restore();
             exercise = Mathf.MoveTowards(exercise,testMotion ? 1 : 0,dt*2.5f);
@@ -56,17 +56,23 @@ namespace Forest.RopeLab
             }
 
             Requested = Vector3.Distance(left.Center,right.Center);
-            // The two spans take up slack together. The binding's solved compression
+            // The two spans take up slack together. The binding's solved tension
             // contributes a small amount of additional take-up at high pressure.
             float slack = 1-pressure;
-            float limit = fittedDistance + .10f*slack*slack - .004f*compression*pressure;
+            float limit = fittedDistance + .10f*slack*slack - .004f*bindingLoad*pressure;
             float allowed = Mathf.Lerp(Requested,Mathf.Min(limit,Requested),Mathf.SmoothStep(0,1,pressure*2));
             for (int pass = 0; pass < 4; pass++)
             {
                 Vector3 a = left.Center, b = right.Center;
-                float excess = Vector3.Distance(a,b)-allowed;
-                if (excess < .00001f) break;
                 Vector3 direction = (b-a).normalized;
+                Vector2 room = PairedRopeWrap.BindingRoom(left,right,direction,pressure);
+                float distance = Vector3.Distance(a,b);
+                float minimum = distance+room.x-room.y;
+                // Keep the loaded bundle from being crushed through itself on inward motion.
+                // Blend out the lower bound with the existing release control.
+                float lower = Mathf.Lerp(Requested,minimum,Mathf.SmoothStep(0,1,pressure*2));
+                float excess = distance-Mathf.Max(allowed,lower);
+                if (Mathf.Abs(excess) < .00001f) break;
                 Vector3 da = Vector3.ProjectOnPlane(direction,a-joints[0].position);
                 Vector3 db = Vector3.ProjectOnPlane(direction,b-joints[1].position);
                 float correction = excess/Mathf.Max(.1f,da.sqrMagnitude+db.sqrMagnitude);

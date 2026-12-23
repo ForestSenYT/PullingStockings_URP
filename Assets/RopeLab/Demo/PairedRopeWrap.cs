@@ -8,14 +8,45 @@ namespace Forest.RopeLab
 {
     // The two +X axes point into the gap. Walking the same arc on both legs therefore
     // traverses the outside of the pair in one direction, with a front and a back bridge.
-    static class PairedRopeWrap
+    sealed class PairedRopeWrap : System.IDisposable
     {
+        float bandLength, bindingLength;
         public const int Rows = RopeBundleSolver.Rows, Bindings = RopeBundleSolver.Bindings;
-        const int Cut = 9, Steps = 6, CornerSteps = 5;
-        const int Arc = RopeSection.Samples-2*Cut+1;
+        const int Cut = 9, MaxCut = 18, Steps = (RopeGatherSolver.SpanNodes-3)/2;
+        public const int Arc = RopeSection.Samples-2*Cut+1;
         const int Half = Arc+2*Steps+1;
         public const int Gather = Arc+Steps;
-        public const int TurnSamples = 2*Half, BindingSamples = 4*(CornerSteps+1);
+        public const int TurnSamples = 2*Half, BindingSamples = RopeGatherSolver.RingNodes;
+        const int Detail = 3;
+        // Refine the bridges and one fitted edge at each end, including the seam.
+        const int ShoulderEdges = Half-Arc+3;
+        readonly NativeArray<float3> smoothBand = new NativeArray<float3>(
+            Rows*2*(Half+ShoulderEdges*(Detail-1)),Allocator.Persistent);
+        readonly NativeArray<float3> smoothTies = new NativeArray<float3>(
+            Bindings*BindingSamples*Detail,Allocator.Persistent);
+
+        public void Dispose()
+        {
+            smoothBand.Dispose();
+            smoothTies.Dispose();
+        }
+
+        // Interval for the centre of the three bindings, measured from the first leg.
+        // Include every row, since a tilted thigh can pinch the top before the middle.
+        public static Vector2 BindingRoom(RopeSection a, RopeSection b, Vector3 across, float pressure)
+        {
+            float innerA = float.MinValue, innerB = float.MaxValue;
+            Vector3 ax = Quaternion.Inverse(a.Frame)*across, bx = Quaternion.Inverse(b.Frame)*across;
+            for (int row = 0; row < Rows; row++)
+            for (int k = -Cut; k <= Cut; k++)
+            {
+                innerA = Mathf.Max(innerA,Vector3.Dot(ax,a.Surface(row,k,pressure)));
+                innerB = Mathf.Min(innerB,Vector3.Dot(bx,b.Surface(row,k,pressure)));
+            }
+            // Each shoulder turns around the outer binding. Reserve its radius as well.
+            float half = (RopeBundleSolver.TiePitch+.5f*(RopeBundleSolver.TieDiameter+RopeBundleSolver.Diameter))*a.Pitch;
+            return new Vector2(innerA+half,Vector3.Dot(b.Center-a.Center,across)+innerB-half);
+        }
 
         public static RopeSection Section(Transform bone, Vector3 center, Vector3 down, Vector3 other, Vector3 front, float pitch)
         {
@@ -25,8 +56,9 @@ namespace Forest.RopeLab
             return new RopeSection(bone,center,axis,other,inward,Rows,pitch);
         }
 
-        public static void Render(RopeSection a, RopeSection b, float pressure, RopeBundleSolver solver, NativeArray<float3> turns,
-            NativeArray<float3> ties, RopeTubeRenderer band, RopeTubeRenderer binding)
+        public void Advance(RopeSection a, RopeSection b, float pressure, RopeBundleSolver solver,
+            RopeGatherSolver gather, float dt, float tightness, float takeUp, float bending, float friction,
+            NativeArray<float3> turns, NativeArray<float3> ties, RopeTubeRenderer band, RopeTubeRenderer binding, bool hidden)
         {
             Quaternion qa = a.Frame, qb = b.Frame;
             Vector3 ca = a.Center, cb = b.Center;
@@ -40,53 +72,166 @@ namespace Forest.RopeLab
             Vector3 near = (ca+qa*a.Surface(mid,quarter,pressure)+cb+qb*b.Surface(mid,-quarter,pressure))*.5f;
             Vector3 far = (ca+qa*a.Surface(mid,-quarter,pressure)+cb+qb*b.Surface(mid,quarter,pressure))*.5f;
             middle += face*Vector3.Dot((near+far)*.5f-middle,face) + down*(.55f*pitch);
-            middle += across*(solver.BindingOffset*pitch);
-            float depth = Mathf.Max(3*pitch,Vector3.Dot(near-far,face)*.27f);
+            Vector2 room = BindingRoom(a,b,across,pressure);
+            float origin = Vector3.Dot(middle-ca,across);
+            float desired = origin+solver.BindingOffset*pitch;
+            float actual = room.x <= room.y ? Mathf.Clamp(desired,room.x,room.y) : (room.x+room.y)*.5f;
+            middle += across*(actual-origin);
+            // These are loose guide paths, not the final section. The solved bridges
+            // may move across all three axes between the two fitted contact arcs.
+            float depth = Vector3.Dot(near-far,face)*.19f;
+            Quaternion frame = Quaternion.LookRotation(down,face);
+            Quaternion inv = Quaternion.Inverse(frame);
+            Wall(gather,0,a,inv*(ca-middle)/pitch,inv*qa,pressure);
+            Wall(gather,1,b,inv*(cb-middle)/pitch,inv*qb,pressure);
+            var cutsA = Tangencies(a,Quaternion.Inverse(qa),middle-ca,face*depth,pressure,radius);
+            var cutsB = Tangencies(b,Quaternion.Inverse(qb),middle-cb,-face*depth,pressure,radius);
             for (int row = 0; row < Rows; row++)
             {
                 int start = row*TurnSamples;
-                WriteArc(turns,start,a,ca,qa,row,pressure,radius,solver);
-                WriteArc(turns,start+Half,b,cb,qb,row,pressure,radius,solver);
+                WriteArc(turns,start,a,ca,qa,row,pressure,radius,solver,cutsA);
+                WriteArc(turns,start+Half,b,cb,qb,row,pressure,radius,solver,cutsB);
                 Vector3 p = middle + down*((row-mid)*pitch);
                 Bridge(turns,start+Arc,start+Half,p-face*depth,across,pitch,down,row,solver);
                 Bridge(turns,start+Half+Arc,start,p+face*depth,-across,pitch,down,row,solver);
             }
 
-            float length = 0;
-            for (int i = 0; i < TurnSamples; i++)
-                length += math.distance(turns[i],turns[(i+1)%TurnSamples]);
-            band.Render(turns,radius,length,down,Rows);
-
-            // Three transverse turns around both bridges. Quarter circles around the four
-            // outer strands give a rounded rectangular section with a straight visible face.
-            float tieRadius = pitch*RopeBundleSolver.TieDiameter*.5f;
-            float bend = radius+tieRadius-.00012f;
-            float halfSpan = solver.BindingHalfSpan*pitch;
-            middle += down*(solver.BindingCenter*pitch);
-            int index = 0;
-            for (int turn = 0; turn < Bindings; turn++)
-            for (int corner = 0; corner < 4; corner++)
-            for (int step = 0; step <= CornerSteps; step++)
+            for (int s = 0; s < RopeGatherSolver.Spans; s++)
+            for (int i = 0; i < RopeGatherSolver.SpanNodes; i++)
             {
-                float angle = (corner+(float)step/CornerSteps)*(.5f*Mathf.PI);
-                float y = (corner == 0 || corner == 3 ? depth : -depth) + bend*Mathf.Cos(angle);
-                float z = (corner < 2 ? halfSpan : -halfSpan) + bend*Mathf.Sin(angle);
-                float x = ((turn-1)*RopeBundleSolver.TiePitch + solver.TieShift(turn)-solver.BindingOffset)*pitch + .055f*z;
-                ties[index++] = middle + across*x + face*y + down*z;
+                Vector3 p = turns[SpanIndex(s,i)];
+                gather.Guide(s,i,inv*(p-middle)/pitch);
             }
-            binding.Render(ties,tieRadius,4*(depth+halfSpan)+2*Mathf.PI*bend,across,Bindings);
+            for (int s = 0; s < RopeGatherSolver.Spans; s++)
+            for (int i = 0; i < Arc; i++)
+            {
+                Vector3 p = turns[s*Half+i];
+                gather.ArcPoint(s,i,inv*(p-middle)/pitch);
+            }
+            float3 shift = new float3(solver.TieShift(0),solver.TieShift(1),solver.TieShift(2))-solver.BindingOffset;
+            // Reduce additional space between turns before forcing an outer turn through a wall.
+            shift.x = Mathf.Max(shift.x,Mathf.Min(0,(room.x-actual)/pitch));
+            shift.z = Mathf.Min(shift.z,Mathf.Max(0,(room.y-actual)/pitch));
+            gather.Advance(dt,tightness,shift,takeUp,bending,friction);
+            for (int s = 0; s < RopeGatherSolver.Spans; s++)
+            {
+                for (int i = 0; i < RopeGatherSolver.SpanNodes; i++)
+                    solver.Push(s/2,SpanIndex(s,i)%TurnSamples,gather.TakeSlide(s*RopeGatherSolver.SpanNodes+i));
+                if (gather.Current.arcContacts == 0) continue;
+                for (int i = 0; i < Arc; i++)
+                    solver.Push(s/2,(s%2)*Half+i,gather.TakeSlide(RopeGatherSolver.Count+s*Arc+i));
+            }
+            if (hidden) return;
+            for (int s = 0; s < RopeGatherSolver.Spans; s++)
+            for (int i = 1; i < RopeGatherSolver.SpanNodes-1; i++)
+                turns[SpanIndex(s,i)] = middle + frame*(Vector3)(pitch*gather.Position(s*RopeGatherSolver.SpanNodes+i));
+            for (int i = 0; i < ties.Length; i++)
+                ties[i] = middle + frame*(Vector3)(pitch*gather.Position(RopeGatherSolver.RingStart+i));
+
+            // Keep an integral, constant number of texture repeats as the loops tighten.
+            if (bandLength == 0)
+            {
+                for (int i = 0; i < TurnSamples; i++)
+                    bandLength += math.distance(turns[i],turns[(i+1)%TurnSamples]);
+                for (int i = 0; i < BindingSamples; i++)
+                    bindingLength += math.distance(ties[i],ties[(i+1)%BindingSamples]);
+            }
+            Refine(turns,smoothBand,TurnSamples,pitch);
+            Refine(ties,smoothTies,BindingSamples,pitch);
+            band.Render(smoothBand,radius,bandLength,down,Rows);
+            binding.Render(smoothTies,pitch*RopeBundleSolver.TieDiameter*.5f,bindingLength,across,Bindings);
+        }
+
+        // Round the solved corners with a shared tangent on both sides of each knot.
+        // Limit the offset in pitch units so a tight bend cannot cut through the binding.
+        static void Refine(NativeArray<float3> src, NativeArray<float3> dst, int count, float pitch)
+        {
+            bool band = count == TurnSamples;
+            int write = 0;
+            for (int start = 0; start < src.Length; start += count)
+            for (int i = 0; i < count; i++)
+            {
+                float3 a = src[start+i];
+                int k = i%Half;
+                if (band && k > 0 && k < Arc-2)
+                {
+                    dst[write++] = a;
+                    continue;
+                }
+                float3 b = src[start+(i+1)%count];
+                float3 prev = a-src[start+(i+count-1)%count];
+                float3 next = src[start+(i+2)%count]-b;
+                float3 d = b-a;
+                float len = math.length(d);
+                float3 dir = math.normalizesafe(d);
+                float3 incoming = math.normalizesafe(prev,dir), outgoing = math.normalizesafe(next,dir);
+                float3 ta = math.normalizesafe(incoming+dir,dir)*len;
+                float3 tb = math.normalizesafe(dir+outgoing,dir)*len;
+                if (!band || k != Arc-2) a += Round(dir-incoming,math.min(len,math.length(prev)),pitch);
+                if (!band || k != 0) b += Round(outgoing-dir,math.min(len,math.length(next)),pitch);
+                for (int j = 0; j < Detail; j++)
+                {
+                    float t = j/(float)Detail;
+                    dst[write++] = math.lerp(a,b,t*t*(3-2*t))+t*(1-t)*((1-t)*ta-t*tb);
+                }
+            }
+        }
+
+        static float3 Round(float3 bend, float length, float pitch) =>
+            bend*math.min(.075f*length,.025f*pitch/math.max(math.length(bend),1e-6f));
+
+        static int SpanIndex(int span, int i) =>
+            (span/2)*TurnSamples+((span%2)*Half+Arc-1+i)%TurnSamples;
+
+        static void Wall(RopeGatherSolver gather, int side, RopeSection section, Vector3 origin, Quaternion frame, float pressure)
+        {
+            for (int row = 0; row < Rows; row++)
+            for (int j = 0; j < RopeGatherSolver.WallSamples; j++)
+            {
+                int k = Mathf.RoundToInt(Mathf.Lerp(-MaxCut,MaxCut,j/(RopeGatherSolver.WallSamples-1f)));
+                Vector3 point = section.Surface(row,k,pressure);
+                Vector3 tangent = section.Surface(row,k+1,pressure)-section.Surface(row,k-1,pressure);
+                Vector3 along = section.Surface(row+1,k,pressure)-section.Surface(row-1,k,pressure);
+                Vector3 normal = Vector3.Cross(tangent,along).normalized;
+                gather.SetWall(side,row,j,origin+frame*point/section.Pitch,frame*normal);
+            }
+        }
+
+        // Find where a line to the gather grazes the fitted cross-section. Use one
+        // exit per side for all rows so the seven turns stay aligned while moving.
+        static Vector2 Tangencies(RopeSection section, Quaternion inv, Vector3 center, Vector3 depth, float pressure, float radius)
+        {
+            float Exit(int sign)
+            {
+                Vector3 target = inv*(center+sign*depth);
+                float last = 0;
+                for (int i = Cut; i <= MaxCut; i++)
+                {
+                    int k = sign*i;
+                    Vector3 tangent = section.Surface(Rows/2,k+1,pressure)-section.Surface(Rows/2,k-1,pressure);
+                    Vector3 normal = Vector3.Cross(tangent,Vector3.forward).normalized;
+                    float d = Vector3.Dot(target-section.Surface(Rows/2,k,pressure),normal)-radius;
+                    if (d <= 0) return i == Cut ? Cut : i-1+last/(last-d);
+                    last = d;
+                }
+                return MaxCut;
+            }
+            return new Vector2(Exit(1),RopeSection.Samples-Exit(-1));
         }
 
         static void WriteArc(NativeArray<float3> points, int start, RopeSection section, Vector3 center,
-            Quaternion frame, int row, float pressure, float radius, RopeBundleSolver solver)
+            Quaternion frame, int row, float pressure, float radius, RopeBundleSolver solver, Vector2 cuts)
         {
             for (int i = 0; i < Arc; i++)
             {
-                int k = i+Cut;
-                Vector3 p = section.Surface(row,k,pressure);
+                float sample = Mathf.Lerp(cuts.x,cuts.y,i/(Arc-1f));
+                int k = (int)sample;
+                Vector3 Surface(int r, int s) => Vector3.LerpUnclamped(section.Surface(r,s,pressure),
+                    section.Surface(r,s+1,pressure),sample-k);
+                Vector3 p = Surface(row,k);
                 float shift = solver.Shift(row,(start+i)%TurnSamples);
-                p = Vector3.Lerp(p,section.Surface(row+(shift < 0 ? -1 : 1),k,pressure),Mathf.Abs(shift));
-                Vector3 tangent = section.Surface(row,k+1,pressure)-section.Surface(row,k-1,pressure);
+                p = Vector3.Lerp(p,Surface(row+(shift < 0 ? -1 : 1),k),Mathf.Abs(shift));
+                Vector3 tangent = Surface(row,k+1)-Surface(row,k-1);
                 Vector3 normal = Vector3.Cross(tangent,Vector3.forward).normalized;
                 points[start+i] = center + frame*(p+normal*(radius-.0002f));
             }

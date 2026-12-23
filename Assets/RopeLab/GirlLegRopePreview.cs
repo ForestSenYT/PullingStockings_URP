@@ -31,6 +31,8 @@ public sealed class GirlLegRopePreview : MonoBehaviour
     int fittedLeg = -1;
     Camera view;
     bool savedInput, ownsInput, calf, debug;
+    readonly Vector2[] spans = new Vector2[RopeGatherSolver.Spans];
+    readonly Vector2[] ring = new Vector2[RopeGatherSolver.RingNodes];
     float halfSpan, approach, frontSign;
     public RopeSimulationDriver Rope => rope;
     public bool Calf => calf;
@@ -292,6 +294,7 @@ public sealed class GirlLegRopePreview : MonoBehaviour
             {
                 if (mode == Mode.Loop && keys.tabKey.wasPressedThisFrame) loop.rightLeg = !loop.rightLeg;
                 if (loop.Paired && keys.gKey.wasPressedThisFrame) loop.testMotion = !loop.testMotion;
+                if (loop.Paired && keys.dKey.wasPressedThisFrame) debug = !debug;
                 if (keys.spaceKey.wasPressedThisFrame) loop.released = !loop.released;
                 if (keys.hKey.wasPressedThisFrame) loop.hideRope = !loop.hideRope;
                 if (keys.rKey.wasPressedThisFrame) fittedLeg = -1;
@@ -345,6 +348,39 @@ public sealed class GirlLegRopePreview : MonoBehaviour
         UpdatePose();
     }
 
+    void DrawSection()
+    {
+        if (!loop.ReadSection(spans,ring)) return;
+        float size = Mathf.Min(264,Mathf.Min(Screen.width-24,Screen.height-126));
+        if (size < 144) return;
+        var panel = new Rect(12,Screen.height-size-12,size,size);
+        var origin = panel.center+Vector2.up*6;
+        float scale = (size-36)/14;
+        var ink = new Color(.055f,.063f,.08f,.96f);
+        var gold = new Color(1,.74f,.42f);
+        GUI.DrawTexture(panel,Texture2D.whiteTexture,ScaleMode.StretchToFill,true,0,ink,0,8);
+        GUI.Label(new Rect(panel.x+12,panel.y+6,size-24,20),"Center loop  /  Side");
+        // Draw a capsule per solved segment and the actual crossings of the two rows.
+        var matrix = GUI.matrix;
+        float width = scale*RopeBundleSolver.TieDiameter;
+        for (int i = 0; i < ring.Length; i++)
+        {
+            Vector2 p = origin+ring[i]*scale, d = (ring[(i+1)%ring.Length]-ring[i])*scale;
+            GUIUtility.RotateAroundPivot(Mathf.Atan2(d.y,d.x)*Mathf.Rad2Deg,p);
+            GUI.DrawTexture(new Rect(p.x-width/2,p.y-width/2,d.magnitude+width,width),
+                Texture2D.whiteTexture,ScaleMode.StretchToFill,true,0,gold,0,width/2);
+            GUI.matrix = matrix;
+        }
+        width = scale*RopeBundleSolver.Diameter;
+        for (int i = 0; i < spans.Length; i++)
+        {
+            Vector2 p = origin+spans[i]*scale;
+            Color tint = i%2 == 0 ? new Color(.4f,.82f,.83f) : new Color(.48f,.64f,.96f);
+            GUI.DrawTexture(new Rect(p.x-width/2,p.y-width/2,width,width),
+                Texture2D.whiteTexture,ScaleMode.StretchToFill,true,0,tint,0,width/2);
+        }
+    }
+
     void OnGUI()
     {
         if (Event.current.type != EventType.Repaint) return;
@@ -352,10 +388,12 @@ public sealed class GirlLegRopePreview : MonoBehaviour
         {
             string label = loop.Paired ? "Pair" : loop.rightLeg ? "Right" : "Left";
             string info = loop.Paired
-                ? $"Drag strand    G motion {(loop.testMotion ? "on" : "off")}    {loop.Contacts} contacts    Span {loop.RequestedSpan*1000:F0} → {loop.ActualSpan*1000:F0} mm\n"
+                ? $"Drag strand    G motion {(loop.testMotion ? "on" : "off")}    {loop.Contacts} contacts    Span {loop.RequestedSpan*1000:F0} → {loop.ActualSpan*1000:F0} mm\n" +
+                  $"Center loop {loop.BindingLength*1000:F1} mm    Target {loop.TargetLength*1000:F1} mm    Load {loop.BindingLoad:P0}    D section\n"
                 : "Tab switch leg    ";
-            GUI.Box(new Rect((Screen.width-514)*.5f,12,514,loop.Paired ? 63 : 45),
+            GUI.Box(new Rect((Screen.width-514)*.5f,12,514,loop.Paired ? 80 : 45),
                 $"{label} {(calf ? "calf" : "thigh")}    Pressure {loop.Pressure:P0}    [ ] adjust    Space release/tighten\n{info}H show/hide rope    R refit    Backspace exit");
+            if (loop.Paired && debug) DrawSection();
             return;
         }
         if (!rope || rope.Solver == null) return;
