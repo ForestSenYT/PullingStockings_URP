@@ -8,17 +8,18 @@ using UnityEngine;
 
 namespace Forest.RopeLab
 {
-    // The existing collision guides are periodic. Splice them into a single open
-    // centreline across a rear arc, sharing the sample and tangent at every join.
+    // Splice the periodic fitting guides into a single open path before contact.
     sealed class ContinuousWrapPath : IDisposable
     {
         readonly int turns, seam, ramp;
-        readonly float[] metres, lengths;
+        readonly float[] metres, lengths, angles;
         readonly Color32[] heat;
         NativeArray<float3> points;
         NativeList<int> candidates;
         public NativeArray<float3> Points => points;
         public readonly int Samples;
+        public int SourceIndex(int sample) => (sample+seam)%Samples;
+        public int PathIndex(int turn, int index) => turn*Samples+(index+Samples-seam)%Samples;
         public RopeInstance Rope { get; private set; }
 
         public ContinuousWrapPath(int count, int turns, int seam, int ramp)
@@ -29,6 +30,7 @@ namespace Forest.RopeLab
             Samples = count/turns;
             points = new NativeArray<float3>(count+1,Allocator.Persistent);
             metres = new float[count+1];
+            angles = new float[count+1];
             heat = new Color32[count+1];
             lengths = new float[turns];
         }
@@ -40,7 +42,7 @@ namespace Forest.RopeLab
         }
 
         public void Update(NativeArray<float3> source, RopeGatherSolver gather, float pitch,
-            ContinuousWrapPath band = null, Vector3 axis = default)
+            RopeContactWorld world, ContinuousWrapPath band = null, Vector3 axis = default)
         {
             bool binding = gather != null;
             for (int turn = 0; turn < turns; turn++)
@@ -62,7 +64,7 @@ namespace Forest.RopeLab
                     points[start+j] = p;
                 }
             }
-            if (binding)
+            if (binding && world == null)
             {
                 if (!candidates.IsCreated) candidates = new NativeList<int>(band.Points.Length,Allocator.Persistent);
                 new RopeTransitionContact {
@@ -88,7 +90,29 @@ namespace Forest.RopeLab
                     rest[i] = binding ? gather.FittedRingLength(i)*pitch : lengths[i];
                 Rope = new RopeInstance(rest,binding ? .36f : .08f,6*pitch,binding ? .85f : 1.1f);
             }
-            for (int i = 0; i < turns; i++) Rope.Measure(i,lengths[i]);
+            for (int i = 0; i < turns; i++)
+            {
+                if (world == null) Rope.Measure(i,lengths[i]);
+                for (int j = 0; j < Samples; j++)
+                {
+                    int k = i*Samples+j;
+                    metres[k] = Rope.Coordinate(i,metres[k]/math.max(1e-7f,lengths[i]));
+                }
+            }
+            metres[metres.Length-1] = (float)Rope.Budget.Active;
+            world?.Stage(binding ? 1 : 0,points,metres);
+        }
+
+        public void ReadSolved(RopeContactWorld world, int strand)
+        {
+            world.CopyPath(strand,points,angles,metres);
+            for (int i = 0; i < turns; i++)
+            {
+                float length = 0;
+                for (int j = i*Samples; j < (i+1)*Samples; j++)
+                    length += math.distance(points[j],points[j+1]);
+                Rope.Measure(i,length);
+            }
         }
 
         public float Fraction(int sample) =>
@@ -104,21 +128,16 @@ namespace Forest.RopeLab
 
         public void Draw(RopeTubeRenderer tube, float radius, Vector3 axis, bool showHeat)
         {
-            for (int i = 0; i < turns; i++)
+            if (showHeat)
             {
-                var d = Rope.Read(i);
-                var color = Tint(d.Tension);
-                int start = i*Samples;
-                for (int j = 0; j < Samples; j++)
+                for (int i = 0; i < turns; i++)
                 {
-                    int k = start+j;
-                    metres[k] = Rope.Coordinate(i,metres[k]/lengths[i]);
-                    if (showHeat) heat[k] = color;
+                    var color = Tint(Rope.Read(i).Tension);
+                    for (int j = 0; j < Samples; j++) heat[i*Samples+j] = color;
                 }
+                heat[heat.Length-1] = heat[heat.Length-2];
             }
-            metres[metres.Length-1] = (float)Rope.Budget.Active;
-            heat[heat.Length-1] = heat[heat.Length-2];
-            tube.Render(Points,radius,metres[metres.Length-1],axis,1,metres,showHeat ? heat : null);
+            tube.Render(Points,radius,metres[metres.Length-1],axis,1,metres,showHeat ? heat : null,angles);
         }
     }
 }

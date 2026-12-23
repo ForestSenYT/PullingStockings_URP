@@ -30,6 +30,15 @@ namespace Forest.RopeLab
         [Range(0,1)] public float friction = .38f;
         [Tooltip("使用两条连续绳。切换时重新贴合并清除滑移历史。")]
         public bool continuous = true;
+        [Tooltip("启用全绳段接触、摩擦历史、弯曲、扭转与高速扫掠。切换后重新贴合。")]
+        public bool segmentDynamics = true;
+        [Tooltip("两腿相对姿态、材料和接触稳定后暂停迭代。动作、抓取和修改参数会唤醒。")]
+        public bool allowSleep = true;
+        public bool Sleeping => wrap?.Sleeping ?? false;
+        public RopeDynamics dynamics = RopeDynamics.Default;
+        public bool FullContact => wrap?.World != null;
+        public RopeContactStats ContactStats => wrap?.World?.Stats ?? default;
+        public double ContactTime => wrap?.World?.ElapsedMilliseconds ?? 0;
         [Range(0,.08f)] public float bandTakeUp = .04f;
         public bool heatMap;
         public RopeInstance Band => wrap?.Band?.Rope;
@@ -37,7 +46,8 @@ namespace Forest.RopeLab
         public bool Continuous => Band != null;
         public static Color32 HeatColor(float strain) => ContinuousWrapPath.Tint(strain);
         public int Contacts => (bundle?.Contacts ?? 0) + (gather?.Current.contacts ?? 0);
-        public float BindingLength => gather == null ? 0 : gather.Current.length*first.Pitch;
+        public float BindingLength => FullContact ? (Ties.Read(0).length+Ties.Read(1).length+Ties.Read(2).length)/3 :
+            gather == null ? 0 : gather.Current.length*first.Pitch;
         public float TargetLength => gather == null ? 0 : gather.Current.target*first.Pitch;
         public float BindingLoad => gather?.Load ?? 0;
         public bool Dragging => materialGrab != null || bundle != null && bundle.Dragging;
@@ -71,7 +81,7 @@ namespace Forest.RopeLab
             axis.Normalize();
             var front = Vector3.ProjectOnPlane(cameraPosition-center,axis).normalized;
             var lateral = Vector3.ProjectOnPlane(center-otherCenter,axis).normalized;
-            FitSections(body,stocking,new RopeSection(anchor,center,axis,otherCenter,front+.35f*lateral));
+            FitSections(body,stocking,null,new RopeSection(anchor,center,axis,otherCenter,front+.35f*lateral));
         }
 
         public void FitPair(Transform[] bones, Vector3 a, Vector3 b, bool calf,
@@ -84,12 +94,12 @@ namespace Forest.RopeLab
             // A common initial plane keeps the rows aligned when the knees point in different directions.
             Vector3 down = Vector3.ProjectOnPlane(downA.normalized+downB.normalized,b-a).normalized;
             Vector3 front = Vector3.Cross(down,b-a).normalized;
-            FitSections(body,stocking,PairedRopeWrap.Section(left,a,down,b,front,pitch),
+            FitSections(body,stocking,bones,PairedRopeWrap.Section(left,a,down,b,front,pitch),
                 PairedRopeWrap.Section(right,b,down,a,front,pitch));
-            limit = new LegPairLimit(first,second,bones);
         }
 
-        void FitSections(SkinnedMeshRenderer body, SkinnedMeshRenderer stocking, params RopeSection[] sections)
+        void FitSections(SkinnedMeshRenderer body, SkinnedMeshRenderer stocking, Transform[] pairBones,
+            params RopeSection[] sections)
         {
             ClearFit();
             first = sections[0];
@@ -118,8 +128,11 @@ namespace Forest.RopeLab
             {
                 if (Paired)
                 {
+                    // Advance(0) seeds both guides and swept contacts. They must
+                    // start in the same constrained pose as the first live step.
+                    limit = new LegPairLimit(first,second,pairBones);
                     gather = new RopeGatherSolver(PairedRopeWrap.Arc);
-                    wrap = new PairedRopeWrap(continuous);
+                    wrap = new PairedRopeWrap(continuous,segmentDynamics,first.Pitch);
                 }
                 float width = Mathf.Clamp(imprintWidth,.6f,1f);
                 skin = new RopeImprint(body,width,false,sections);
@@ -142,8 +155,9 @@ namespace Forest.RopeLab
             if (hideRope) Release();
             if (Paired)
             {
-                limit?.Apply(dt,Pressure,BindingLoad,testMotion);
-                bundle.Advance(dt,BindingLoad,limit?.Load ?? 0);
+                limit.Apply(dt,Pressure,BindingLoad,testMotion,FullContact);
+                wrap.CheckRest(first,second,bundle,this,limit?.Load ?? 0);
+                if (!wrap.Sleeping) bundle.Advance(dt,BindingLoad,limit?.Load ?? 0);
             }
             // Feed back only a bounded, filtered load from the previous step. Release
             // always returns to the unmodified surface, including during drag.
@@ -167,7 +181,7 @@ namespace Forest.RopeLab
                 if (tubeRenderer.sharedMaterial != display)
                     tubeRenderer.sharedMaterial = knotRenderer.sharedMaterial = display;
                 wrap.Advance(first,second,indentation,bundle,gather,dt,Pressure,takeUp,bending,
-                    friction,points,path,tube,knot,hideRope,heatMap,bandTakeUp);
+                    friction,points,path,tube,knot,hideRope,heatMap,bandTakeUp,dynamics);
                 return;
             }
             var rotation = first.Frame;
@@ -205,6 +219,11 @@ namespace Forest.RopeLab
         public bool ReadSection(Vector2[] spans, Vector2[] ring)
         {
             if (gather == null) return false;
+            if (FullContact)
+            {
+                wrap.ReadSolvedSection(spans,ring);
+                return true;
+            }
             float plane = 0;
             for (int i = 0; i < RopeGatherSolver.RingNodes; i++)
             {
@@ -238,7 +257,7 @@ namespace Forest.RopeLab
             int hit = -1;
             bool binding = false;
             Vector3 world = default;
-            if (along && Continuous)
+            if (Continuous && (along || FullContact))
             {
                 Pick(wrap.Band.Points,0,false);
                 Pick(wrap.Ties.Points,0,true);
@@ -265,6 +284,12 @@ namespace Forest.RopeLab
             }
             int count = binding ? PairedRopeWrap.BindingSamples : PairedRopeWrap.TurnSamples;
             int turn = hit/count, sample = hit%count;
+            if (FullContact)
+            {
+                var route = binding ? wrap.Ties : wrap.Band;
+                turn = Mathf.Min(hit,route.Points.Length-2)/route.Samples;
+                sample = wrap.GuideSample(binding,hit);
+            }
             Vector3 axis = binding ? (second.Center-first.Center).normalized : Axis;
             Vector2 span = view.WorldToScreenPoint(world+axis*first.Pitch)-view.WorldToScreenPoint(world);
             if (span.sqrMagnitude < .01f) return false;

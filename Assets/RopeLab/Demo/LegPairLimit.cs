@@ -37,7 +37,7 @@ namespace Forest.RopeLab
             changed = false;
         }
 
-        public void Apply(float dt, float pressure, float bindingLoad, bool testMotion)
+        public void Apply(float dt, float pressure, float bindingLoad, bool testMotion, bool fullContact)
         {
             Restore();
             exercise = Mathf.MoveTowards(exercise,testMotion ? 1 : 0,dt*2.5f);
@@ -68,9 +68,11 @@ namespace Forest.RopeLab
                 Vector2 room = PairedRopeWrap.BindingRoom(left,right,direction,pressure);
                 float distance = Vector3.Distance(a,b);
                 float minimum = distance+room.x-room.y;
-                // Keep the loaded bundle from being crushed through itself on inward motion.
-                // Blend out the lower bound with the existing release control.
-                float lower = Mathf.Lerp(Requested,minimum,Mathf.SmoothStep(0,1,pressure*2));
+                // Even slack bindings have finite thickness. Starting inside
+                // the thighs makes the very first sweep infeasible. The older
+                // guide-only previews still blend out their lower limit.
+                float lower = fullContact ? minimum :
+                    Mathf.Lerp(Requested,minimum,Mathf.SmoothStep(0,1,pressure*2));
                 float excess = distance-Mathf.Max(allowed,lower);
                 if (Mathf.Abs(excess) < .00001f) break;
                 Vector3 da = Vector3.ProjectOnPlane(direction,a-joints[0].position);

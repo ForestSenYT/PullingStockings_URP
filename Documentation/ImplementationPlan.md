@@ -1,6 +1,6 @@
 # 动画角色程序化绳索框架 · 技术实施计划
 
-**Phase 0～1 · HDRP 实时连续绳样板**　|　2026-12-23　|　工作区 `PullingStockings_URP`　|　Unity 6000.5.9f1 / HDRP 17.5
+**Phase 2 · HDRP 实时绳段接触与动力学样板**　|　2026-12-23　|　工作区 `PullingStockings_URP`　|　Unity 6000.5.9f1 / HDRP 17.5
 
 > **当前入口**　在 Unity 中打开 [RopeLab.unity](../Assets/RopeLab/RopeLab.unity)，进入 Play 后用鼠标左键拖动橙色绳索。按 `D` 检查代理与接触，按 `P` 重放。见 [样板使用说明](./RopeLab.md)。
 
@@ -322,6 +322,8 @@ vᵢ = (xᵢ,final − xᵢ,start) / h
 **动作导致绳长不足。** 先消耗松弛量，再经可滑动支点调配余量，然后只从获准端点按限速释放储量。仍有缺口时允许有限弹性伸长。超出范围则限制抓取目标、回退失败步并报告缺少长度及冲突对象。保留 Animator 控制权，禁止静默增加材料或自动解除锁定交叉。
 
 ## 8. 多绳、自碰撞与明确的上下顺序
+
+**当前进度**　[双腿多圈预览](RopeLab.md#在-girl_p-上看双腿多圈)默认在两条引导路径上做逐段求解。已接入[空间哈希](../Assets/RopeLab/Runtime/Physics/RopeSegmentPairs.cs)、[逐段约束和扫掠](../Assets/RopeLab/Runtime/Physics/RopeContactStep.cs)、[交叉接口](../Assets/RopeLab/Runtime/Physics/RopeContactWorld.cs)和[测试夹具](../Assets/RopeLab/Tests/EditMode/RopeContactTests.cs)。下面同时列出后续设计目标。当前长段回退为全对照扫描，快速接触采用扫掠法向修正与缩小目标重试。预设交叉使用局部指定轴和单段滑动区间，三叶结只用于数值回放。尚未加入拥挤格二级树、精确剩余时间积分、多段滑动区间创作和绳结资产编辑。
 
 **唯一碰撞世界。** 每个绳段用两个端点和半径表示。把新旧端点组成的扫掠 AABB 按半径与安全边距扩张，插入所有覆盖的空间哈希单元。单元尺寸从典型段长与直径量级开始测。使用规范化的绳 ID、段 ID 对排序去重，去掉同一段和直接相邻段，包括闭环首尾。极短段用静长邻域排除天然重叠，不能排除真正回折段。长段跨格必须全部登记。拥挤格采用二级分桶或局部树。记录最大占用和候选溢出，禁止无声丢对。
 

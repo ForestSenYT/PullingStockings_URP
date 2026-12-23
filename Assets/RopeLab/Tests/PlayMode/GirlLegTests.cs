@@ -19,6 +19,97 @@ namespace Forest.RopeLab.Tests
         const string PairMenu = "Tools/Rope Lab/Girl_P 双腿多圈";
 
         [UnityTest]
+        public IEnumerator RenderedPairFollowsTheStockingFromFirstTightening()
+        {
+            yield return EditorSceneManager.LoadSceneInPlayMode("Assets/Scene/Girl_P.unity",
+                new LoadSceneParameters(LoadSceneMode.Single));
+            yield return null;
+            yield return null;
+            var views = new SerializedObject(GameObject.Find("Camera View UI").GetComponent("StockingCameraViewSwitcher"));
+            var pull = (Component)views.FindProperty("pulls").GetArrayElementAtIndex(0).objectReferenceValue;
+            var host = new SerializedObject(pull);
+            var cloth = pull.GetComponent<SkinnedMeshRenderer>();
+            var body = (SkinnedMeshRenderer)host.FindProperty("legRenderer").objectReferenceValue;
+            var camera = (Camera)host.FindProperty("interactionCamera").objectReferenceValue;
+            var original = camera.targetTexture;
+            float capture = Time.captureDeltaTime;
+            // Keep the character visible. With an unrendered camera in batch mode
+            // the starting leg pose and gap can differ from the actual Game view.
+            var rt = RenderTexture.GetTemporary(1800,1080,24,RenderTextureFormat.ARGB32);
+            try
+            {
+                camera.targetTexture = rt;
+                Time.captureDeltaTime = 1f/60;
+                for (int i = 0; i < 12; i++) yield return null;
+                Assert.IsTrue(EditorApplication.ExecuteMenuItem(PairMenu));
+                var loop = Object.FindAnyObjectByType<LegRopeLoop>();
+                var band = loop.GetComponent<RopeTubeRenderer>();
+                var ties = loop.transform.GetChild(0).GetComponent<RopeTubeRenderer>();
+                for (int view = 0; view < 2; view++)
+                {
+                    if (view == 1) ((Button)views.FindProperty("secondButton").objectReferenceValue).onClick.Invoke();
+                    int holds = 0;
+                    for (int frame = 1; frame <= 80; frame++)
+                    {
+                        if (frame == 50) loop.testMotion = true;
+                        yield return null;
+                        Assert.IsTrue(loop.FullContact);
+                        holds += loop.ContactStats.rollbacks;
+                        if (frame != 5 && frame != 45 && frame != 80) continue;
+                        float outer = SurfaceIntrusion(band,ties,cloth);
+                        float inner = SurfaceIntrusion(band,ties,body);
+                        TestContext.WriteLine($"View {view}, frame {frame}, cloth {outer*1000:F2} mm, body {inner*1000:F2} mm, holds {holds}");
+                        Assert.Less(outer,.003f,"Rope buried inside the stocking");
+                        Assert.Less(inner,.003f,"Rope buried inside the leg");
+                        Assert.AreEqual(0,holds,"Pose stuck on an earlier contact step");
+                    }
+                    loop.testMotion = false;
+                }
+            }
+            finally
+            {
+                if (Object.FindAnyObjectByType<LegRopeLoop>()) EditorApplication.ExecuteMenuItem(PairMenu);
+                camera.targetTexture = original;
+                RenderTexture.ReleaseTemporary(rt);
+                Time.captureDeltaTime = capture;
+            }
+        }
+
+        static float SurfaceIntrusion(RopeTubeRenderer band, RopeTubeRenderer ties, SkinnedMeshRenderer layer)
+        {
+            var surface = BakeCollider(layer);
+            try { return Mathf.Max(Depth(band),Depth(ties)); }
+            finally
+            {
+                Object.Destroy(surface.sharedMesh);
+                Object.Destroy(surface.gameObject);
+            }
+
+            float Depth(RopeTubeRenderer tube)
+            {
+                var v = tube.GetComponent<MeshFilter>().sharedMesh.vertices;
+                int stride = tube.sides+1;
+                float peak = 0;
+                for (int i = 0; i < v.Length; i += stride)
+                {
+                    var p = tube.transform.TransformPoint(.5f*(v[i]+v[i+tube.sides/2]));
+                    // A ray starting on a buried centre line misses the front
+                    // face. Start outside, and retain near-normal hits only.
+                    for (int j = 0; j < tube.sides; j++)
+                    {
+                        var spoke = tube.transform.TransformPoint(v[i+j])-p;
+                        var dir = spoke.normalized;
+                        const float reach = .026f;
+                        if (!surface.Raycast(new Ray(p+reach*dir,-dir),out var hit,reach+.008f)) continue;
+                        float q = Vector3.Dot(dir,hit.normal);
+                        if (q >= .8f) peak = Mathf.Max(peak,spoke.magnitude+(reach-hit.distance)*q);
+                    }
+                }
+                return peak;
+            }
+        }
+
+        [UnityTest]
         public IEnumerator ContinuousWrapSharesMaterialAndSwitchesBackToClosed()
         {
             yield return EditorSceneManager.LoadSceneInPlayMode("Assets/Scene/Girl_P.unity",
@@ -44,6 +135,14 @@ namespace Forest.RopeLab.Tests
                     if (view == 1) ((Button)views.FindProperty("secondButton").objectReferenceValue).onClick.Invoke();
                     for (int i = 0; i < 75; i++) yield return null;
                     Assert.IsTrue(loop.Continuous);
+                    Assert.IsTrue(loop.FullContact);
+                    var stats = loop.ContactStats;
+                    TestContext.WriteLine($"Full contact {view}: {stats.self} self, {stats.between} between, {stats.retained} retained, {stats.pairs} candidates, {stats.rebuilds} rebuilds, {stats.rollbacks} rollback, overlap={1000*stats.peakOverlap:F3} mm, peak strain={stats.peakStrain:P1}");
+                    Assert.AreEqual(0,stats.rollbacks);
+                    Assert.Greater(stats.between,0);
+                    Assert.Greater(stats.self,0);
+                    Assert.Greater(stats.retained,0);
+                    Assert.LessOrEqual(stats.peakStrain,loop.dynamics.strainLimit);
                     var band = loop.Band;
                     var binding = loop.Ties;
                     Assert.AreEqual(7,band.Count);
@@ -51,6 +150,7 @@ namespace Forest.RopeLab.Tests
                     CheckContinuous(tube,band);
                     CheckContinuous(ties,binding);
                     CheckProfile(loop);
+                    CheckRestAndWake(loop,ties);
                     Assert.AreEqual(binding.Budget.Active,3*loop.TargetLength,.0001);
                     double before = binding.Budget.Active;
                     float origin = band.Coordinate(3,0);
@@ -76,7 +176,9 @@ namespace Forest.RopeLab.Tests
                     Assert.IsTrue(loop.TryGrab(camera,pos,true));
                     Assert.IsTrue(band.Held);
                     loop.Drag(pos+((Vector2)(ScreenPoint(pick+1)-ScreenPoint(pick-1))).normalized*65);
-                    for (int i = 0; i < 25; i++) yield return null;
+                    yield return null;
+                    Assert.IsFalse(loop.Sleeping);
+                    for (int i = 1; i < 25; i++) yield return null;
                     Assert.Greater(Mathf.Abs(band.Coordinate(3,0)-origin),.0001f);
                     Assert.AreEqual(band.Coordinate(3,0),mesh.uv[3*samples*stride].y*tube.repeatLength,.00001f);
                     Assert.AreEqual(before,binding.Budget.Active,.00001);
@@ -97,6 +199,11 @@ namespace Forest.RopeLab.Tests
                     CheckContinuous(tube,band);
                     CheckContinuous(ties,binding);
                     loop.testMotion = false;
+                    loop.segmentDynamics = false;
+                    yield return null;
+                    Assert.IsTrue(loop.Continuous);
+                    Assert.IsFalse(loop.FullContact);
+                    loop.segmentDynamics = true;
                     loop.continuous = false;
                     yield return null;
                     Assert.IsFalse(loop.Continuous);
@@ -114,6 +221,26 @@ namespace Forest.RopeLab.Tests
                 Time.captureDeltaTime = capture;
                 if (Object.FindAnyObjectByType<LegRopeLoop>()) EditorApplication.ExecuteMenuItem(PairMenu);
             }
+        }
+
+        static void CheckRestAndWake(LegRopeLoop loop, RopeTubeRenderer ties)
+        {
+            const float dt = 1f/60;
+            for (int i = 0; i < 120 && !loop.Sleeping; i++) loop.Advance(dt);
+            Assert.IsTrue(loop.Sleeping);
+            var mesh = ties.GetComponent<MeshFilter>().sharedMesh;
+            var settled = mesh.vertices;
+            for (int i = 0; i < 120; i++) loop.Advance(dt);
+            Assert.AreEqual(0,loop.ContactStats.ticks);
+            CollectionAssert.AreEqual(settled,mesh.vertices);
+            float twist = loop.dynamics.twist;
+            loop.dynamics.twist *= .8f;
+            loop.Advance(dt);
+            Assert.IsFalse(loop.Sleeping);
+            Assert.AreEqual(2,loop.ContactStats.ticks);
+            loop.dynamics.twist = twist;
+            for (int i = 0; i < 120 && !loop.Sleeping; i++) loop.Advance(dt);
+            Assert.IsTrue(loop.Sleeping);
         }
 
         static void CheckAlongBinding(LegRopeLoop loop, RopeTubeRenderer tube, Camera camera)
@@ -146,12 +273,18 @@ namespace Forest.RopeLab.Tests
             var uv = mesh.uv;
             var v = mesh.vertices;
             Vector3 Center(int i) => (v[i*stride]+v[i*stride+tube.sides/2])*.5f;
-            float peak = 0;
+            float peak = 0, stretch = 0;
+            int corner = 0, longest = 0;
             for (int i = 1; i <= count; i++)
             {
                 Assert.Greater(uv[i*stride].y,uv[(i-1)*stride].y);
-                if (i < count) peak = Mathf.Max(peak,Vector3.Angle(Center(i)-Center(i-1),Center(i+1)-Center(i)));
+                float strain = Vector3.Distance(Center(i),Center(i-1))/((uv[i*stride].y-uv[(i-1)*stride].y)*tube.repeatLength)-1;
+                if (strain > stretch) { stretch = strain; longest = i-1; }
+                if (i == count) continue;
+                float angle = Vector3.Angle(Center(i)-Center(i-1),Center(i+1)-Center(i));
+                if (angle > peak) { peak = angle; corner = i; }
             }
+            TestContext.WriteLine($"Corner {corner}, highest segment strain {stretch:P1} at {longest}");
             Assert.AreEqual(rope.Budget.Active,uv.Last().y*tube.repeatLength,.00001);
             Assert.AreEqual(rope.Budget.Total,Enumerable.Range(0,rope.Count).Sum(i => rope.Read(i).rest)+rope.Budget.Reserve,.00001);
             TestContext.WriteLine($"Continuous {rope.Count}: sharpest bend {peak:F1} deg, strain [%] "+
@@ -347,6 +480,7 @@ namespace Forest.RopeLab.Tests
             Vector3 lateral = (b.position-a.position).normalized;
             Vector3 forward = Vector3.Cross(knee.position-a.position,lateral).normalized;
             float penetration = 0;
+            var overlaps = new float[81];
             try
             {
                 for (int frame = 0; frame <= 80; frame++)
@@ -358,6 +492,13 @@ namespace Forest.RopeLab.Tests
                     b.rotation = Quaternion.AngleAxis(-angle,forward)*Quaternion.AngleAxis(-1.4f*t,lateral)*qb;
                     loop.Drag(camera.WorldToScreenPoint(front+across*(.015f*Mathf.Cos(frame*.09f))));
                     loop.Advance(1f/60);
+                    if (loop.FullContact)
+                    {
+                        Assert.IsFalse(loop.Sleeping);
+                        Assert.AreEqual(0,loop.ContactStats.rollbacks);
+                        Assert.AreEqual(0,loop.ContactStats.invalid);
+                        overlaps[frame] = loop.ContactStats.peakOverlap;
+                    }
                     if (frame%5 == 0)
                         penetration = Mathf.Max(penetration,CheckCrossings(loop.GetComponent<RopeTubeRenderer>(),cinch,lateral,loop.Continuous));
                 }
@@ -371,6 +512,14 @@ namespace Forest.RopeLab.Tests
             }
             TestContext.WriteLine($"Inward motion: maximum sampled binding overlap {penetration*1000:F3} mm");
             Assert.Less(penetration,.0005f);
+            if (loop.FullContact)
+            {
+                System.Array.Sort(overlaps);
+                float radius = .5f*Vector3.Distance(before[0],before[cinch.sides/2]);
+                TestContext.WriteLine($"All contacts: frame P95 {overlaps[76]*1000:F3} mm, peak {overlaps[80]*1000:F3} mm, radius {radius*1000:F3} mm");
+                Assert.LessOrEqual(overlaps[76],.1f*radius);
+                Assert.LessOrEqual(overlaps[80],.3f*radius);
+            }
         }
 
         static float CheckCrossings(RopeTubeRenderer band, RopeTubeRenderer cinch, Vector3 lateral, bool continuous)

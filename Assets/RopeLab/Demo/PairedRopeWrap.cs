@@ -26,14 +26,29 @@ namespace Forest.RopeLab
             Bindings*BindingSamples*Detail,Allocator.Persistent);
         public ContinuousWrapPath Band { get; }
         public ContinuousWrapPath Ties { get; }
+        public RopeContactWorld World { get; }
         float materialTime;
+        readonly float pitchMetres;
+        const int FineHalf = Half+ShoulderEdges*(Detail-1);
+        public bool Sleeping { get; private set; }
+        int stableTicks;
+        Vector3 relativeCentre;
+        Quaternion relativeFrame;
+        float priorTightness, priorLoad;
+        float4 tuning;
+        RopeDynamics priorSettings;
 
-        public PairedRopeWrap(bool continuous)
+        public PairedRopeWrap(bool continuous, bool segmentDynamics, float pitch)
         {
+            pitchMetres = pitch;
             if (!continuous) return;
             // Join on the rear of the fitted arc, away from the solved shoulders.
             Band = new ContinuousWrapPath(smoothBand.Length,Rows,46,13);
             Ties = new ContinuousWrapPath(smoothTies.Length,Bindings,BindingSamples*Detail/2,12);
+            if (segmentDynamics)
+                World = new RopeContactWorld(
+                    new RopeStrand(Band.Points.Length,.5f*pitch*RopeBundleSolver.Diameter,samplesPerTurn:Band.Samples),
+                    new RopeStrand(Ties.Points.Length,.5f*pitch*RopeBundleSolver.TieDiameter,samplesPerTurn:Ties.Samples));
         }
 
         public void Dispose()
@@ -42,6 +57,87 @@ namespace Forest.RopeLab
             smoothTies.Dispose();
             Band?.Dispose();
             Ties?.Dispose();
+            World?.Dispose();
+        }
+
+        // Compare against a fixed reference, not just the preceding frame, so
+        // a series of very small gestures cannot travel unnoticed. A rigid
+        // transform of the whole character is applied even while resting.
+        public void CheckRest(RopeSection a, RopeSection b, RopeBundleSolver solver, LegRopeLoop loop, float load)
+        {
+            if (World == null) return;
+            Quaternion inv = Quaternion.Inverse(a.Frame);
+            var centre = inv*(b.Center-a.Center);
+            var rotation = inv*b.Frame;
+            var parameters = new float4(loop.takeUp,loop.bandTakeUp,loop.bending,loop.friction);
+            var s = loop.dynamics;
+            var last = World.Stats;
+            bool reset = !loop.allowSleep || Band.Rope == null || solver.Dragging ||
+                Band.Rope.Held || Ties.Rope.Held || loop.Pressure != priorTightness ||
+                Mathf.Abs(load-priorLoad) > .0005f || (relativeCentre-centre).sqrMagnitude > 4e-10f ||
+                (Components(rotation)-Components(relativeFrame)).sqrMagnitude > 1e-8f ||
+                math.any(parameters != tuning) || priorSettings.iterations != s.iterations ||
+                priorSettings.staticFriction != s.staticFriction || priorSettings.dynamicFriction != s.dynamicFriction ||
+                priorSettings.memory != s.memory || priorSettings.bending != s.bending ||
+                priorSettings.minBendRadii != s.minBendRadii || priorSettings.twist != s.twist ||
+                priorSettings.strainLimit != s.strainLimit || last.invalid > 0 || last.rollbacks > 0 ||
+                last.peakMotion > .02f*a.Pitch || last.peakOverlap > .05f*a.Pitch ||
+                Band.Rope.Budget.Granted != 0 || Ties.Rope.Budget.Granted != 0;
+            if (reset)
+            {
+                relativeCentre = centre;
+                relativeFrame = rotation;
+                tuning = parameters;
+                priorTightness = loop.Pressure;
+                priorLoad = load;
+                priorSettings = s;
+                stableTicks = 0;
+                Sleeping = false;
+            }
+            else if (!Sleeping)
+            {
+                stableTicks += last.ticks;
+                Sleeping = stableTicks >= 30;
+            }
+            static Vector4 Components(Quaternion q) => new Vector4(q.x,q.y,q.z,q.w);
+        }
+
+        // The fitted arc has unit sampling in the middle and three samples
+        // per segment on each shoulder. Invert exactly the refinement below.
+        public int GuideSample(bool binding, int hit)
+        {
+            if (binding) return (Ties.SourceIndex(hit)+Detail/2)/Detail%BindingSamples;
+            int sample = Band.SourceIndex(hit), k = sample%FineHalf;
+            int original = k < Detail ? (k+Detail/2)/Detail :
+                k < Arc-2+Detail-1 ? k-(Detail-1) :
+                Arc-2+(k-(Arc-2+Detail-1)+Detail/2)/Detail;
+            return (original+sample/FineHalf*Half)%TurnSamples;
+        }
+
+        public void ReadSolvedSection(Vector2[] spans, Vector2[] ring)
+        {
+            float plane = 0;
+            for (int i = 0; i < BindingSamples; i++)
+            {
+                int k = World.Offset(1)+Ties.PathIndex(1,i*Detail);
+                float3 p = World.LocalPosition(k)/pitchMetres;
+                ring[i] = new Vector2(p.y,p.z);
+                plane += p.x/BindingSamples;
+            }
+            for (int s = 0; s < RopeGatherSolver.Spans; s++)
+            {
+                int centre = Band.PathIndex(s/2,(s%2+1)*FineHalf-(Half-Gather)*Detail);
+                float best = float.PositiveInfinity;
+                for (int i = centre-(Steps+1)*Detail; i < centre+(Steps+1)*Detail; i++)
+                {
+                    float3 a = World.LocalPosition(i)/pitchMetres, b = World.LocalPosition(i+1)/pitchMetres;
+                    float3 p = math.lerp(a,b,Mathf.InverseLerp(a.x,b.x,plane));
+                    float error = math.abs(p.x-plane);
+                    if (error >= best) continue;
+                    spans[s] = new Vector2(p.y,p.z);
+                    best = error;
+                }
+            }
         }
 
         // Interval for the centre of the three bindings, measured from the first leg.
@@ -72,7 +168,7 @@ namespace Forest.RopeLab
         public void Advance(RopeSection a, RopeSection b, float pressure, RopeBundleSolver solver,
             RopeGatherSolver gather, float dt, float tightness, float takeUp, float bending, float friction,
             NativeArray<float3> turns, NativeArray<float3> ties, RopeTubeRenderer band, RopeTubeRenderer binding,
-            bool hidden, bool heat, float bandTakeUp)
+            bool hidden, bool heat, float bandTakeUp, RopeDynamics dynamics)
         {
             Quaternion qa = a.Frame, qb = b.Frame;
             Vector3 ca = a.Center, cb = b.Center;
@@ -96,6 +192,16 @@ namespace Forest.RopeLab
             float depth = Vector3.Dot(near-far,face)*.19f;
             Quaternion frame = Quaternion.LookRotation(down,face);
             Quaternion inv = Quaternion.Inverse(frame);
+            if (Sleeping)
+            {
+                World.Advance(0,dynamics,middle,frame);
+                if (hidden) return;
+                Band.ReadSolved(World,0);
+                Ties.ReadSolved(World,1);
+                Band.Draw(band,radius,down,heat);
+                Ties.Draw(binding,pitch*RopeBundleSolver.TieDiameter*.5f,across,heat);
+                return;
+            }
             Wall(gather,0,a,inv*(ca-middle)/pitch,inv*qa,pressure);
             Wall(gather,1,b,inv*(cb-middle)/pitch,inv*qb,pressure);
             var cutsA = Tangencies(a,Quaternion.Inverse(qa),middle-ca,face*depth,pressure,radius);
@@ -160,8 +266,14 @@ namespace Forest.RopeLab
             Refine(ties,smoothTies,BindingSamples,pitch);
             if (Band != null)
             {
-                Band.Update(smoothBand,null,pitch);
-                Ties.Update(smoothTies,gather,pitch,Band,across);
+                Band.Update(smoothBand,null,pitch,World);
+                Ties.Update(smoothTies,gather,pitch,World,Band,across);
+                if (World != null)
+                {
+                    World.Advance(dt,dynamics,middle,frame);
+                    Band.ReadSolved(World,0);
+                    Ties.ReadSolved(World,1);
+                }
                 if (hidden) return;
                 Band.Draw(band,radius,down,heat);
                 Ties.Draw(binding,pitch*RopeBundleSolver.TieDiameter*.5f,across,heat);

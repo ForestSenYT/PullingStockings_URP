@@ -21,12 +21,13 @@ namespace Forest.Ropes
         // For a closed curve the caller supplies unique points and the normal of its reference plane.
         // Duplicate the first ring for the UV seam, using the same tangent and frame on both sides.
         public void Render(NativeArray<float3> positions, float radius, float restLength, Vector3 loopAxis = default,
-            int pathCount = 1, float[] materialMetres = null, Color32[] heat = null)
+            int pathCount = 1, float[] materialMetres = null, Color32[] heat = null, float[] twist = null)
         {
             bool oriented = loopAxis.sqrMagnitude > 1e-8f;
             bool closed = oriented && materialMetres == null;
             if (materialMetres != null && (materialMetres.Length != positions.Length || pathCount != 1) ||
-                heat != null && heat.Length != positions.Length)
+                heat != null && heat.Length != positions.Length ||
+                twist != null && (materialMetres == null || twist.Length != positions.Length))
                 throw new System.ArgumentException("Continuous paths require one material coordinate per sample.");
             if (pathCount < 1 || positions.Length % pathCount != 0)
                 throw new System.ArgumentException("Tube paths need an equal number of samples.");
@@ -66,13 +67,15 @@ namespace Forest.Ropes
                 if (i == 0) initialNormal = normal;
                 previous = tangent;
                 Vector3 bitangent = Vector3.Cross(tangent,normal);
+                // Rotation about the tangent is a phase shift on a circular tube.
+                float rotation = twist == null ? 0 : twist[i]/(2*Mathf.PI);
                 for (int j = 0; j <= edges; j++)
                 {
                     int k = (path*rings+i) * (edges+1) + j;
                     Vector3 radial = circle[j].x * normal + circle[j].y * bitangent;
                     vertices[k] = inv.MultiplyPoint3x4(p + radius * radial);
                     normals[k] = nrm.MultiplyVector(radial).normalized;
-                    uv[k] = new Vector2((float)j / edges, tex);
+                    uv[k] = new Vector2((float)j / edges-rotation, tex);
                     if (heat != null) colors[k] = heat[i];
                 }
             }

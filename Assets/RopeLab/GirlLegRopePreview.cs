@@ -296,6 +296,7 @@ public sealed class GirlLegRopePreview : MonoBehaviour
                 if (loop.Paired && keys.gKey.wasPressedThisFrame) loop.testMotion = !loop.testMotion;
                 if (loop.Paired && keys.dKey.wasPressedThisFrame) debug = !debug;
                 if (loop.Paired && keys.vKey.wasPressedThisFrame) loop.continuous = !loop.continuous;
+                if (loop.Continuous && keys.kKey.wasPressedThisFrame) loop.segmentDynamics = !loop.segmentDynamics;
                 if (loop.Paired && keys.tKey.wasPressedThisFrame && loop.Continuous) loop.heatMap = !loop.heatMap;
                 if (keys.spaceKey.wasPressedThisFrame) loop.released = !loop.released;
                 if (keys.hKey.wasPressedThisFrame) loop.hideRope = !loop.hideRope;
@@ -337,7 +338,8 @@ public sealed class GirlLegRopePreview : MonoBehaviour
     {
         if (loop)
         {
-            if (fittedLeg != SelectedLeg || loop.Paired && loop.Continuous != loop.continuous)
+            if (fittedLeg != SelectedLeg || loop.Paired && loop.Continuous != loop.continuous ||
+                loop.Continuous && loop.FullContact != loop.segmentDynamics)
             {
                 try { FitLoop(); }
                 catch { StopTest(); throw; }
@@ -417,7 +419,8 @@ public sealed class GirlLegRopePreview : MonoBehaviour
                 : "Tab switch leg    ";
             string path = !loop.Paired ? "" : loop.Continuous ?
                 "\nV continuous → closed    Shift + drag along rope    T strain" : "\nV closed → continuous";
-            GUI.Box(new Rect((Screen.width-514)*.5f,12,514,loop.Paired ? 98 : 45),
+            if (loop.Continuous) path += loop.FullContact ? "    K full" : "    K guide";
+            GUI.Box(new Rect((Screen.width-554)*.5f,12,554,loop.Paired ? 98 : 45),
                 $"{label} {(calf ? "calf" : "thigh")}    Pressure {loop.Pressure:P0}    [ ] adjust    Space release/tighten\n{info}H show/hide rope    R refit    Backspace exit{path}");
             if (loop.Continuous && loop.heatMap)
             {
@@ -425,6 +428,17 @@ public sealed class GirlLegRopePreview : MonoBehaviour
                 DrawTransport(loop.Ties,"Ties",338);
             }
             if (loop.Paired && debug) DrawSection();
+            if (loop.FullContact && (debug || loop.heatMap))
+            {
+                var s = loop.ContactStats;
+                GUI.Box(new Rect(12,118,270,112),
+                    $"{(loop.Sleeping ? "Rest" : "Live")}  {loop.ContactTime:F2} ms    {s.pairs} pairs    {s.longEdges} long\n"+
+                    $"Self {s.self}    Between {s.between}    Kept {s.retained}\n"+
+                    $"Stick {s.sticking}    Slide {s.sliding}    CCD {s.impacts}/{s.sweeps}\n"+
+                    $"Overlap {s.peakOverlap*1000:F3} mm   Twist {Mathf.Rad2Deg*s.peakTwist:F1}°\n"+
+                    $"Strain {s.beforeSlip:P1} → {s.peakStrain:P1}    Short {s.shortage*1000:F2} mm\n"+
+                    $"Retry {s.retries}    Hold {s.rollbacks}    Lost ticks {s.droppedTicks}");
+            }
             return;
         }
         if (!rope || rope.Solver == null) return;
