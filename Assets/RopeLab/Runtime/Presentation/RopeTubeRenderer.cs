@@ -4,11 +4,18 @@ using UnityEngine;
 
 namespace Forest.Ropes
 {
+    public enum RopeFinish { Twill, Fiber, Plies }
+
     [RequireComponent(typeof(MeshFilter), typeof(MeshRenderer))]
     public sealed class RopeTubeRenderer : MonoBehaviour
     {
         [Range(4,24)] public int sides = 12;
         [Min(.001f)] public float repeatLength = .06f;
+        public RopeFinish Finish { get; set; }
+        RopeFiberMesh fibers;
+        RopeFlyaways flyaways;
+        public int VisibleFlyaways => flyaways?.Count ?? 0;
+        int steps;
         Mesh mesh;
         Vector3[] vertices, normals;
         Vector2[] uv, circle;
@@ -33,8 +40,17 @@ namespace Forest.Ropes
                 throw new System.ArgumentException("Tube paths need an equal number of samples.");
             int count = positions.Length / pathCount;
             if (count < (closed ? 3 : 2)) return;
-            int required = closed ? count + 1 : count;
-            if (!mesh || rings != required || edges != sides || paths != pathCount) Allocate(required,pathCount);
+            int subdivisions = oriented && materialMetres != null && heat == null && Finish != RopeFinish.Twill
+                ? (Finish == RopeFinish.Plies ? 2 : 1) : 0;
+            int required = subdivisions > 0 ? (count-1)*subdivisions+1 : (closed ? count+1 : count);
+            if (!mesh || rings != required || edges != sides || paths != pathCount || steps != subdivisions)
+                Allocate(required,pathCount,subdivisions);
+            if (fibers != null)
+            {
+                fibers.Draw(mesh,transform,positions,loopAxis,radius,repeatLength,materialMetres,twist);
+                UpdateTopology();
+                return;
+            }
             float repeats = restLength / Mathf.Max(.001f,repeatLength);
             if (closed) repeats = Mathf.Max(1, Mathf.Round(repeats));
             var inv = transform.worldToLocalMatrix;
@@ -83,11 +99,16 @@ namespace Forest.Ropes
             mesh.normals = normals;
             mesh.uv = uv;
             if (heat != null) mesh.colors32 = colors;
+            UpdateTopology();
+        }
+
+        void UpdateTopology()
+        {
             if (mesh.subMeshCount == 0 || mesh.GetIndexCount(0) == 0) mesh.triangles = indices;
             mesh.RecalculateBounds();
         }
 
-        void Allocate(int count, int pathCount)
+        void Allocate(int count, int pathCount, int subdivisions)
         {
             if (!mesh)
             {
@@ -95,23 +116,29 @@ namespace Forest.Ropes
                 mesh.MarkDynamic();
                 GetComponent<MeshFilter>().sharedMesh = mesh;
             }
-            mesh.Clear();
+            Clear();
+            steps = subdivisions;
             rings = count;
             paths = pathCount;
             edges = Mathf.Clamp(sides,4,24);
-            vertices = new Vector3[paths * rings * (edges+1)];
-            mesh.indexFormat = vertices.Length > 65535 ? UnityEngine.Rendering.IndexFormat.UInt32 : UnityEngine.Rendering.IndexFormat.UInt16;
-            normals = new Vector3[vertices.Length];
-            uv = new Vector2[vertices.Length];
-            colors = new Color32[vertices.Length];
-            circle = new Vector2[edges+1];
-            distances = new float[rings];
-            indices = new int[paths*(rings-1)*edges*6];
-            for (int j = 0; j <= edges; j++)
+            if (steps > 0)
+                fibers = new RopeFiberMesh(mesh,(rings-1)/steps+1,edges,steps);
+            else
             {
-                float a = j * (2*Mathf.PI / edges);
-                circle[j] = new Vector2(Mathf.Cos(a), Mathf.Sin(a));
+                vertices = new Vector3[paths * rings * (edges+1)];
+                mesh.indexFormat = vertices.Length > 65535 ? UnityEngine.Rendering.IndexFormat.UInt32 : UnityEngine.Rendering.IndexFormat.UInt16;
+                normals = new Vector3[vertices.Length];
+                uv = new Vector2[vertices.Length];
+                colors = new Color32[vertices.Length];
+                circle = new Vector2[edges+1];
+                distances = new float[rings];
+                for (int j = 0; j <= edges; j++)
+                {
+                    float a = j * (2*Mathf.PI / edges);
+                    circle[j] = new Vector2(Mathf.Cos(a), Mathf.Sin(a));
+                }
             }
+            indices = new int[paths*(rings-1)*edges*6];
             int k = 0;
             for (int path = 0; path < paths; path++)
             for (int i = 0; i < rings-1; i++)
@@ -123,14 +150,31 @@ namespace Forest.Ropes
             }
         }
 
+        // Call after rendering the tube so the filaments sample the same solved pose.
+        public void DrawFlyaways(Camera camera, Material material, float amount, uint seed, float diameterPixels = 48)
+        {
+            if (amount <= 0 || !camera || !material || fibers == null || Finish != RopeFinish.Plies)
+            {
+                flyaways?.Hide();
+                return;
+            }
+            flyaways ??= new RopeFlyaways(transform);
+            flyaways.Draw(fibers.Rings,edges+1,mesh.bounds,camera,material,amount,seed,diameterPixels);
+        }
+
         public void Clear()
         {
-            if (mesh) mesh.Clear();
+            flyaways?.Hide();
+            fibers?.Dispose();
+            fibers = null;
+            if (mesh) mesh.Clear(false);
             rings = 0;
         }
 
         void OnDestroy()
         {
+            flyaways?.Dispose();
+            fibers?.Dispose();
             if (mesh) Destroy(mesh);
         }
     }

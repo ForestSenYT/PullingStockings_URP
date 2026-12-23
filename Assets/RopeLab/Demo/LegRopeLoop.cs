@@ -41,6 +41,20 @@ namespace Forest.RopeLab
         public double ContactTime => wrap?.World?.ElapsedMilliseconds ?? 0;
         [Range(0,.08f)] public float bandTakeUp = .04f;
         public bool heatMap;
+        [Tooltip("连续绳外观。B 切换原贴图、纤维着色、三股起伏。")]
+        public RopeFinish finish = RopeFinish.Plies;
+        public Material fiberMaterial;
+        [Tooltip("按屏幕绳径切换显示网格和毛羽，L 切换自动或手动。")]
+        public bool automaticDetail = true;
+        [Tooltip("F 切换几何毛羽。默认机位保留轮廓细丝，靠近时增加密度。")]
+        public bool showFlyaways = true;
+        [Range(0,1)] public float flyawayStrength = 1;
+        public Camera detailCamera;
+        public float DiameterPixels { get; private set; }
+        public RopeFinish DisplayedFinish => tube ? tube.Finish : finish;
+        public int FlyawayCount => tube && knot ? tube.VisibleFlyaways+knot.VisibleFlyaways : 0;
+        bool distant;
+        float fuzzAmount;
         public RopeInstance Band => wrap?.Band?.Rope;
         public RopeInstance Ties => wrap?.Ties?.Rope;
         public bool Continuous => Band != null;
@@ -73,6 +87,7 @@ namespace Forest.RopeLab
         RopeImprint skin, cloth;
         float renderedPressure;
         Material flax, heat;
+        MaterialPropertyBlock flatProfile;
         RopeInstance materialGrab;
 
         public void Fit(Transform anchor, Vector3 center, Vector3 axis, Vector3 otherCenter,
@@ -121,6 +136,10 @@ namespace Forest.RopeLab
                     flax.SetColor("_Color",tint);
                     tubeRenderer.sharedMaterial = flax;
                     tube.repeatLength = knot.repeatLength = .036f;
+                    if (!fiberMaterial)
+                        fiberMaterial = UnityEditor.AssetDatabase.LoadAssetAtPath<Material>("Assets/RopeLab/Stage/Flax.mat");
+                    if (!fiberMaterial || !fiberMaterial.shader.isSupported)
+                        Debug.LogWarning("Rope Lab 麻绳着色器不可用，继续使用原绳材质。");
                 }
                 knotRenderer.sharedMaterial = tubeRenderer.sharedMaterial;
             }
@@ -167,7 +186,7 @@ namespace Forest.RopeLab
             tubeRenderer.enabled = knotRenderer.enabled = !hideRope;
             if (Paired)
             {
-                if (heatMap && Continuous && !heat)
+                if (heatMap && wrap.Band != null && !heat)
                 {
                     var shader = UnityEditor.AssetDatabase.LoadAssetAtPath<Shader>("Assets/RopeLab/Stage/RopeTension.shader");
                     if (shader && shader.isSupported) heat = new Material(shader) { name = "Rope Lab • Strain" };
@@ -177,11 +196,11 @@ namespace Forest.RopeLab
                         Debug.LogWarning("Rope Lab 张力着色器不可用，继续使用原绳材质。");
                     }
                 }
-                var display = heatMap && Continuous ? heat : flax;
-                if (tubeRenderer.sharedMaterial != display)
-                    tubeRenderer.sharedMaterial = knotRenderer.sharedMaterial = display;
+                ApplyFinish();
                 wrap.Advance(first,second,indentation,bundle,gather,dt,Pressure,takeUp,bending,
                     friction,points,path,tube,knot,hideRope,heatMap,bandTakeUp,dynamics);
+                tube.DrawFlyaways(detailCamera,fiberMaterial,fuzzAmount,3841,DiameterPixels);
+                knot.DrawFlyaways(detailCamera,fiberMaterial,fuzzAmount,8047,DiameterPixels);
                 return;
             }
             var rotation = first.Frame;
@@ -364,7 +383,46 @@ namespace Forest.RopeLab
             Pressure = 0;
         }
 
+        void ApplyFinish()
+        {
+            bool strain = heatMap && wrap.Band != null;
+            var mode = !strain && wrap.Band != null && fiberMaterial && fiberMaterial.shader.isSupported
+                ? finish : RopeFinish.Twill;
+            fuzzAmount = 0;
+            if (detailCamera && mode == RopeFinish.Plies && !hideRope)
+            {
+                // Use camera-space pixel size so zoom, resolution and orthographic
+                // views agree. The two strands share one tier at their crossing.
+                float diameter = first.Pitch*RopeBundleSolver.Diameter;
+                Vector3 center = Center;
+                Vector3 p = detailCamera.WorldToScreenPoint(center);
+                Vector3 q = detailCamera.WorldToScreenPoint(center+detailCamera.transform.right*diameter);
+                DiameterPixels = p.z > 0 ? Mathf.Abs(q.x-p.x) : 0;
+                // The normal calf shot is about 8 px at 720p. Keep the lobed
+                // profile through the fade so the fringe can stay rooted in it.
+                distant = DiameterPixels < (distant ? 8 : 6);
+                if (automaticDetail && distant) mode = RopeFinish.Fiber;
+                else if (showFlyaways)
+                    fuzzAmount = flyawayStrength * (automaticDetail ?
+                        Mathf.SmoothStep(0,1,Mathf.InverseLerp(6,8,DiameterPixels)) : 1);
+            }
+            var display = strain ? heat : mode == RopeFinish.Twill ? flax : fiberMaterial;
+            if (tube.Finish == mode && tubeRenderer.sharedMaterial == display) return;
+            tube.Finish = knot.Finish = mode;
+            tube.sides = knot.sides = mode == RopeFinish.Plies ? 18 : 12;
+            tubeRenderer.sharedMaterial = knotRenderer.sharedMaterial = display;
+            if (mode == RopeFinish.Fiber && flatProfile == null)
+            {
+                flatProfile = new MaterialPropertyBlock();
+                flatProfile.SetFloat("_Profile",0);
+            }
+            var block = mode == RopeFinish.Fiber ? flatProfile : null;
+            tubeRenderer.SetPropertyBlock(block);
+            knotRenderer.SetPropertyBlock(block);
+        }
+
         void OnDisable() => ClearFit();
+
         void OnDestroy()
         {
             if (flax) Destroy(flax);

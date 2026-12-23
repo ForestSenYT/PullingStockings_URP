@@ -19,6 +19,69 @@ namespace Forest.RopeLab.Tests
         const string PairMenu = "Tools/Rope Lab/Girl_P 双腿多圈";
 
         [UnityTest]
+        public IEnumerator SlowPreviewFramesKeepFullContactsWithoutAccumulatingCatchup()
+        {
+            yield return EditorSceneManager.LoadSceneInPlayMode("Assets/Scene/Girl_P.unity",
+                new LoadSceneParameters(LoadSceneMode.Single));
+            yield return null;
+            yield return null;
+            var views = new SerializedObject(GameObject.Find("Camera View UI").GetComponent("StockingCameraViewSwitcher"));
+            var pull = (Component)views.FindProperty("pulls").GetArrayElementAtIndex(0).objectReferenceValue;
+            var camera = (Camera)new SerializedObject(pull).FindProperty("interactionCamera").objectReferenceValue;
+            var cloth = pull.GetComponent<SkinnedMeshRenderer>();
+            var original = camera.targetTexture;
+            var rt = RenderTexture.GetTemporary(1800,1080,24,RenderTextureFormat.ARGB32);
+            float capture = Time.captureDeltaTime;
+            try
+            {
+                camera.targetTexture = rt;
+                Time.captureDeltaTime = 1f/60;
+                for (int i = 0; i < 12; i++) yield return null;
+                Assert.IsTrue(EditorApplication.ExecuteMenuItem(PairMenu));
+                var loop = Object.FindAnyObjectByType<LegRopeLoop>();
+                var band = loop.GetComponent<RopeTubeRenderer>();
+                var ties = loop.transform.GetChild(0).GetComponent<RopeTubeRenderer>();
+                // Replay 12 FPS input with a running Animator. A fixed pose hides
+                // the catch-up problem by letting every solver go to sleep.
+                Time.captureDeltaTime = 1f/12;
+                int peak = 0, discarded = 0;
+                for (int i = 0; i < 36; i++)
+                {
+                    loop.testMotion = i >= 24;
+                    yield return null;
+                    var stats = loop.ContactStats;
+                    peak = Mathf.Max(peak,stats.ticks);
+                    discarded += stats.droppedTicks;
+                    Assert.AreEqual(0,stats.rollbacks);
+                    Assert.AreEqual(0,stats.invalid);
+                    if (i == 11 || i == 23 || i == 35)
+                    {
+                        Assert.Greater(stats.between,0);
+                        Assert.Less(SurfaceIntrusion(band,ties,cloth),.003f);
+                    }
+                }
+                Assert.IsTrue(loop.FullContact);
+                Assert.AreEqual(RopeFinish.Plies,band.Finish);
+                Assert.Greater(loop.RequestedSpan,loop.ActualSpan);
+                Assert.AreEqual(loop.tightness,loop.Pressure,.0001f);
+                Assert.Greater(discarded,0);
+                Assert.LessOrEqual(peak,2,"Repeated contact solves for a single rendered pose");
+                // The in-flight LateUpdate still has the old Time.deltaTime.
+                // Supply a normal frame directly to check the very next solve.
+                loop.Advance(1f/60);
+                Assert.AreEqual(2,loop.ContactStats.ticks);
+                Assert.AreEqual(0,loop.ContactStats.droppedTicks);
+            }
+            finally
+            {
+                if (Object.FindAnyObjectByType<LegRopeLoop>()) EditorApplication.ExecuteMenuItem(PairMenu);
+                camera.targetTexture = original;
+                RenderTexture.ReleaseTemporary(rt);
+                Time.captureDeltaTime = capture;
+            }
+        }
+
+        [UnityTest]
         public IEnumerator RenderedPairFollowsTheStockingFromFirstTightening()
         {
             yield return EditorSceneManager.LoadSceneInPlayMode("Assets/Scene/Girl_P.unity",
@@ -65,6 +128,92 @@ namespace Forest.RopeLab.Tests
                     }
                     loop.testMotion = false;
                 }
+                // Drive the same temporary Cinemachine lens as the C shortcut.
+                var rig = (Component)views.FindProperty("secondCamera").objectReferenceValue;
+                Quaternion originalRotation = rig.transform.localRotation;
+                float originalFov = camera.fieldOfView;
+                var materialPath = loop.Band;
+                Assert.Greater(loop.FlyawayCount,0,"Default calf camera must show the fringe");
+                loop.SendMessage("ToggleCloseup");
+                for (int i = 0; i < 10; i++) yield return null;
+                Assert.Greater(loop.FlyawayCount,0);
+                Assert.Less(camera.fieldOfView,originalFov*.5f);
+                loop.SendMessage("ToggleCloseup");
+                for (int i = 0; i < 10; i++) yield return null;
+                Assert.AreSame(materialPath,loop.Band);
+                Assert.Greater(loop.FlyawayCount,0,"Fringe must survive returning to the normal camera");
+                Assert.AreEqual(originalFov,camera.fieldOfView,.01f);
+                Assert.Less(Quaternion.Angle(originalRotation,rig.transform.localRotation),.05f);
+            }
+            finally
+            {
+                if (Object.FindAnyObjectByType<LegRopeLoop>()) EditorApplication.ExecuteMenuItem(PairMenu);
+                camera.targetTexture = original;
+                RenderTexture.ReleaseTemporary(rt);
+                Time.captureDeltaTime = capture;
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator IdleThighBindingsFollowTheAnimatedPairWithoutSnapping()
+        {
+            yield return EditorSceneManager.LoadSceneInPlayMode("Assets/Scene/Girl_P.unity",
+                new LoadSceneParameters(LoadSceneMode.Single));
+            yield return null;
+            yield return null;
+            var views = new SerializedObject(GameObject.Find("Camera View UI").GetComponent("StockingCameraViewSwitcher"));
+            var pull = views.FindProperty("pulls").GetArrayElementAtIndex(0).objectReferenceValue;
+            var camera = (Camera)new SerializedObject(pull).FindProperty("interactionCamera").objectReferenceValue;
+            var original = camera.targetTexture;
+            var rt = RenderTexture.GetTemporary(1800,1080,24,RenderTextureFormat.ARGB32);
+            float capture = Time.captureDeltaTime;
+            try
+            {
+                camera.targetTexture = rt;
+                Time.captureDeltaTime = 1f/60;
+                for (int i = 0; i < 12; i++) yield return null;
+                Assert.IsTrue(EditorApplication.ExecuteMenuItem(PairMenu));
+                var loop = Object.FindAnyObjectByType<LegRopeLoop>();
+                var ties = loop.transform.GetChild(0).GetComponent<RopeTubeRenderer>();
+                for (int i = 0; i < 45; i++) yield return null;
+                Assert.Greater(loop.FlyawayCount,0,"Default thigh camera must show the fringe");
+                loop.SendMessage("ToggleCloseup");
+                Assert.IsTrue(loop.FullContact);
+                var mesh = ties.GetComponent<MeshFilter>().sharedMesh;
+                int stride = ties.sides+1, count = mesh.vertexCount/stride;
+                int turn = (count-1)/loop.Ties.Count;
+                Assert.Greater(turn,0);
+                var points = new System.Collections.Generic.List<Vector3>(mesh.vertexCount);
+                var last = new Vector3[count];
+                var velocity = new Vector3[count];
+                float peakChange = 0, peakStep = 0;
+                // The back splice is at the turn boundary. Track the visible middle
+                // of each turn relative to both anchors during the idle sway.
+                for (int frame = 0; frame < 180; frame++)
+                {
+                    yield return null;
+                    var stats = loop.ContactStats;
+                    Assert.AreEqual(0,stats.rollbacks);
+                    Assert.AreEqual(0,stats.invalid);
+                    mesh.GetVertices(points);
+                    Assert.AreEqual(count*stride,points.Count);
+                    Vector3 center = loop.Center;
+                    for (int j = 0; j < count-1; j++)
+                    {
+                        if (Mathf.Abs(j%turn-turn/2) > turn/5) continue;
+                        int k = j*stride;
+                        Vector3 p = ties.transform.TransformPoint((points[k]+points[k+ties.sides/2])*.5f)-center;
+                        Vector3 delta = p-last[j];
+                        if (frame >= 20) peakChange = Mathf.Max(peakChange,(delta-velocity[j]).magnitude);
+                        last[j] = p;
+                        velocity[j] = delta;
+                    }
+                    if (frame >= 20) peakStep = Mathf.Max(peakStep,stats.peakMotion);
+                }
+                Assert.Greater(peakStep,0,"Expected live idle animation");
+                TestContext.WriteLine($"Idle binding change {peakChange*1000:F3} mm, largest contact step {peakStep*1000:F3} mm");
+                Assert.Less(peakChange,.00035f,"Front of a binding jerked relative to the leg pair");
+                Assert.Less(peakStep,.002f,"A fitted arc jumped during idle motion");
             }
             finally
             {
@@ -130,6 +279,11 @@ namespace Forest.RopeLab.Tests
                 var tube = loop.GetComponent<RopeTubeRenderer>();
                 var ties = loop.transform.GetChild(0).GetComponent<RopeTubeRenderer>();
                 var flax = tube.GetComponent<MeshRenderer>().sharedMaterial;
+                Assert.AreEqual("RopeLab/Flax",flax.shader.name);
+                Assert.IsTrue(flax.IsKeywordEnabled("_MATERIAL_FEATURE_ANISOTROPY"));
+                Assert.IsFalse(ShaderUtil.ShaderHasError(flax.shader));
+                Assert.AreEqual(RopeFinish.Plies,tube.Finish);
+                Assert.AreSame(flax,ties.GetComponent<MeshRenderer>().sharedMaterial);
                 for (int view = 0; view < 2; view++)
                 {
                     if (view == 1) ((Button)views.FindProperty("secondButton").objectReferenceValue).onClick.Invoke();
@@ -151,6 +305,8 @@ namespace Forest.RopeLab.Tests
                     CheckContinuous(ties,binding);
                     CheckProfile(loop);
                     CheckRestAndWake(loop,ties);
+                    CheckFinishes(loop,tube,ties,flax);
+                    CheckDistanceDetail(loop,tube,ties,view == 0 ? .0082f : .0062f);
                     Assert.AreEqual(binding.Budget.Active,3*loop.TargetLength,.0001);
                     double before = binding.Budget.Active;
                     float origin = band.Coordinate(3,0);
@@ -207,10 +363,16 @@ namespace Forest.RopeLab.Tests
                     loop.continuous = false;
                     yield return null;
                     Assert.IsFalse(loop.Continuous);
+                    Assert.AreEqual(RopeFinish.Twill,tube.Finish);
                     Assert.IsFalse(loop.Dragging);
+                    loop.heatMap = true;
                     loop.continuous = true;
                     yield return null;
                     Assert.AreNotSame(band,loop.Band);
+                    Assert.AreSame(material,tube.GetComponent<MeshRenderer>().sharedMaterial);
+                    loop.heatMap = false;
+                    yield return null;
+                    Assert.AreSame(flax,tube.GetComponent<MeshRenderer>().sharedMaterial);
                 }
                 Assert.IsTrue(EditorApplication.ExecuteMenuItem(PairMenu));
                 yield return null;
@@ -220,6 +382,110 @@ namespace Forest.RopeLab.Tests
             {
                 Time.captureDeltaTime = capture;
                 if (Object.FindAnyObjectByType<LegRopeLoop>()) EditorApplication.ExecuteMenuItem(PairMenu);
+            }
+        }
+
+        static void CheckFinishes(LegRopeLoop loop, RopeTubeRenderer tube, RopeTubeRenderer ties, Material flax)
+        {
+            var band = loop.Band;
+            loop.automaticDetail = false;
+            float depth = flax.GetFloat("_Profile");
+            var block = new MaterialPropertyBlock();
+            foreach (var mode in new[] {RopeFinish.Twill,RopeFinish.Fiber,RopeFinish.Plies})
+            {
+                loop.finish = mode;
+                loop.Advance(1f/60);
+                Assert.AreSame(band,loop.Band);
+                Assert.IsTrue(loop.Sleeping);
+                foreach (var part in new[] {tube,ties})
+                {
+                    var renderer = part.GetComponent<MeshRenderer>();
+                    Assert.AreEqual(mode,part.Finish);
+                    Assert.AreEqual(mode != RopeFinish.Twill,renderer.sharedMaterial == flax);
+                    renderer.GetPropertyBlock(block);
+                    Assert.AreEqual(mode == RopeFinish.Fiber,block.HasFloat("_Profile"));
+                    if (mode == RopeFinish.Fiber) Assert.AreEqual(0,block.GetFloat("_Profile"));
+                }
+            }
+            Assert.AreEqual(depth,flax.GetFloat("_Profile"));
+            loop.automaticDetail = true;
+        }
+
+        static void CheckDistanceDetail(LegRopeLoop loop, RopeTubeRenderer tube, RopeTubeRenderer ties, float pitch)
+        {
+            var original = loop.detailCamera;
+            var camera = new GameObject("Rope detail test").AddComponent<Camera>();
+            camera.enabled = false;
+            camera.orthographic = true;
+            camera.transform.position = loop.Center-Vector3.forward;
+            var rt = RenderTexture.GetTemporary(512,512);
+            camera.targetTexture = rt;
+            var rope = loop.Band;
+            double length = rope.Budget.Active;
+            loop.detailCamera = camera;
+            try
+            {
+                Sample(5,RopeFinish.Fiber,false);
+                Sample(7,RopeFinish.Fiber,false);
+                Sample(8.2f,RopeFinish.Plies,true);
+                Sample(12,RopeFinish.Plies,true);
+                int normalTies = ties.VisibleFlyaways;
+                Sample(15,RopeFinish.Plies,true);
+                Sample(7,RopeFinish.Plies,true);
+                Sample(40,RopeFinish.Plies,true);
+                Assert.Greater(ties.VisibleFlyaways,normalTies,"Zoom should fill in the finer hairs");
+                var fringe = tube.transform.Find("Flax • loose fibers").GetComponent<MeshFilter>();
+                var mesh = fringe.sharedMesh;
+                Assert.AreEqual(30*tube.VisibleFlyaways,mesh.GetIndexCount(0));
+                var vertices = mesh.vertices;
+                var uv = new System.Collections.Generic.List<Vector4>();
+                mesh.GetUVs(0,uv);
+                Assert.AreEqual(-1,uv[0].z);
+                Assert.AreEqual(-3,uv[1].z);
+                Assert.Greater(Vector3.Distance(vertices[0],vertices[1]),Vector3.Distance(vertices[10],vertices[11]));
+                loop.showFlyaways = false;
+                Sample(40,RopeFinish.Plies,false);
+                Assert.IsFalse(fringe.GetComponent<Renderer>().enabled);
+                loop.showFlyaways = true;
+                Sample(40,RopeFinish.Plies,true);
+                Assert.AreSame(mesh,fringe.sharedMesh);
+                CollectionAssert.AreEqual(vertices,mesh.vertices);
+                var position = camera.transform.position;
+                camera.transform.position = position+Vector3.right*5;
+                Sample(40,RopeFinish.Plies,false);
+                camera.transform.position = position;
+                Sample(40,RopeFinish.Plies,true);
+                CollectionAssert.AreEqual(vertices,mesh.vertices);
+                loop.hideRope = true;
+                Sample(40,RopeFinish.Plies,false);
+                loop.hideRope = false;
+                loop.heatMap = true;
+                Sample(40,RopeFinish.Twill,false);
+                loop.heatMap = false;
+                Sample(40,RopeFinish.Plies,true);
+                Sample(5,RopeFinish.Fiber,false);
+            }
+            finally
+            {
+                loop.detailCamera = original;
+                camera.targetTexture = null;
+                RenderTexture.ReleaseTemporary(rt);
+                Object.Destroy(camera.gameObject);
+                loop.Advance(0);
+            }
+
+            void Sample(float pixels, RopeFinish expected, bool fuzzy)
+            {
+                camera.orthographicSize = .5f*rt.height*pitch*RopeBundleSolver.Diameter/pixels;
+                loop.Advance(0);
+                Assert.AreSame(rope,loop.Band);
+                Assert.AreEqual(length,rope.Budget.Active);
+                Assert.IsTrue(loop.Sleeping);
+                Assert.AreEqual(0,loop.ContactStats.ticks);
+                Assert.AreEqual(expected,tube.Finish);
+                Assert.AreEqual(expected,ties.Finish);
+                Assert.AreEqual(fuzzy,tube.VisibleFlyaways > 0);
+                Assert.AreEqual(fuzzy,ties.VisibleFlyaways > 0);
             }
         }
 

@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>麻绳着色对照 · Rope Lab</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#101416;color:#f1f1e8;font:15px/1.65 system-ui,"Microsoft YaHei",sans-serif}
+main{max-width:1320px;margin:auto;padding:32px 4vw}header,footer,.bar,.row,label,.title{display:flex;align-items:center;justify-content:space-between;gap:12px}
+small,.mono,output{font:13px/1.45 Consolas,monospace;font-variant-numeric:tabular-nums}small,output,.key{color:#eeb477}
+small{letter-spacing:.15em}h1{font-size:clamp(25px,3vw,36px);line-height:1.25;letter-spacing:.02em;margin:7px 0 0}
+p{margin:7px 0;color:#adb8ba;font-size:14px}header{margin-bottom:22px}header p{max-width:440px}
+.grid{display:grid;grid-template-columns:minmax(0,1fr) 260px;gap:24px}
+figure{margin:0 0 16px;background:#1b2226;border:1px solid #303b40;border-radius:10px;overflow:hidden}
+.bar{gap:6px;padding:10px 15px 8px}.bar span:last-child{color:#afbbbe;font-size:13px}
+.key{margin-right:10px;font:600 14px Consolas,monospace}
+canvas{display:block;width:100%;background:radial-gradient(ellipse at 50% 35%,#273239,#151a1e 85%)}
+aside{border-left:1px solid #374044;padding-left:24px}.title{margin-bottom:16px;font-weight:600}
+button{border:1px solid #445057;padding:6px 11px;color:#d4dcde;cursor:pointer;border-radius:6px;background:#20282d;font:inherit}
+button:hover{border-color:#eeb477}button[aria-pressed=true]{background:#ecc393;border-color:#ecc393;color:#2c2018}
+.row button{flex:1}input{width:100%;margin:11px 0 18px;accent-color:#edb77e;cursor:pointer}
+label{font-size:14px}.row{gap:6px;margin:8px 0 18px}
+.note{padding-top:12px;border-top:1px solid #394249}.note strong{color:#f4cb9a}
+#wipe{position:relative;--split:40%;overflow:hidden;isolation:isolate}
+#wipe img{width:100%;display:block;user-select:none}
+#before{position:absolute;inset:0;clip-path:inset(0 calc(100% - var(--split)) 0 0)}
+#wipe::after{content:"";position:absolute;left:var(--split);top:0;bottom:0;border-left:2px solid #f1e8d8;pointer-events:none}
+#wipe input{position:absolute;inset:0;margin:0;height:100%;cursor:ew-resize;opacity:0}
+#wipe:focus-within{outline:3px solid #edb77e;outline-offset:-3px}
+#wipe b{position:absolute;top:10px;pointer-events:none;background:#101416e3;padding:4px 12px;border-radius:4px}
+#leftName{left:10px}#rightName{right:10px}
+#pair{display:flex;flex-wrap:wrap;gap:6px}
+footer{align-items:flex-start;gap:20px;border-top:1px solid #394249;padding-top:12px}footer p{flex:1}b{color:#dee6e5}a{color:#eeb477}
+@media(max-width:840px){.grid{grid-template-columns:1fr;gap:0}aside{border:none;padding:0}header,footer{display:block}main{padding:18px 4vw}.bar{flex-wrap:wrap;font-size:14px}.bar span:last-child{font-size:12px}.controls{display:grid;grid-template-columns:1fr 1fr;gap:0 20px}.title{margin-bottom:10px}}
+</style>
+<main>
+<header><div><small>ROPE LAB　/　SHADING STUDY</small><h1>麻绳的纹理、光照与轮廓</h1></div>
+<p>拖动分界线，比较股沟、平行的小束和侧光下的细丝。选「常规毛羽」查看默认镜头。Girl_P 双腿多圈中按 F 对照毛羽，按 C 看特写，L 恢复自动分档。</p></header>
+<figure>
+<div class="bar"><strong>Girl_P　/　HDRP 实机</strong>
+<div id="pair" role="group" aria-label="对照内容">
+<button data-left="Previous" data-right="Flyaways" aria-pressed="true">新旧材质</button>
+<button data-left="Bare" data-right="Normal" aria-pressed="false">常规毛羽</button>
+<button data-left="Close" data-right="Flyaways" aria-pressed="false">特写毛羽</button>
+<button data-left="Twill" data-right="Plies" aria-pressed="false">三股效果</button>
+<button data-left="Twill" data-right="Fiber" aria-pressed="false">只看着色</button>
+<button data-left="Fiber" data-right="Plies" aria-pressed="false">只看轮廓变化</button>
+</div></div>
+<div id="wipe">
+<img id="after" src="RopeLab-Flax-Flyaways.png" alt="新版麻绳 · 开启毛羽">
+<img id="before" src="RopeLab-Flax-Previous.png" alt="旧版麻绳 · 开启毛羽">
+<b id="leftName">旧版麻绳 · 开启毛羽</b><b id="rightName">新版麻绳 · 开启毛羽</b>
+<input id="split" type="range" min="0" max="100" value="40" aria-label="左图占比">
+</div>
+</figure>
+<header><strong>直绳光照示意</strong><p>下方用简化曲面演示捻纹和光照的关系。调节这些参数只影响三条直绳。</p></header>
+<div class="grid">
+<section aria-label="三种绳索着色方式">
+<figure><div class="bar"><strong><span class="key">A</span>颜色捻纹</strong><span>圆管 · 明暗画在底色上</span></div><canvas width="1152" height="178" aria-label="颜色条纹模拟绳股"></canvas></figure>
+<figure><div class="bar"><strong><span class="key">B</span>股级法线与方向性高光</strong><span>圆管 · 高光随捻向变化</span></div><canvas width="1152" height="178" aria-label="圆形轮廓的法线着色"></canvas></figure>
+<figure><div class="bar"><strong><span class="key">C</span>起伏截面与纤维</strong><span>旋转截面 · 仅向内开槽</span></div><canvas width="1152" height="178" aria-label="真实曲面轮廓与细纤维"></canvas></figure>
+</section>
+<aside><div class="title">材质与灯光<button id="reset" type="button">重置</button></div>
+<div class="controls">
+<div><label for="light">光源角度<output id="lval"></output></label><input type="range" id="light" min="-85" max="85" value="43"></div>
+<div><label for="pitch">完整捻距<output id="pval"></output></label><input type="range" id="pitch" min="15" max="60" step="1" value="34"></div>
+<div><label for="depth">槽深 / 半径<output id="dval"></output></label><input type="range" id="depth" min="0" max="25" value="16"></div>
+<div><label for="feed">沿绳滑移<output id="fval"></output></label><input type="range" id="feed" min="0" max="36" step=".2" value="0"></div>
+<div><label>绳股数量</label><div class="row" id="plies"><button data-v="2">2</button><button data-v="3">3</button><button data-v="4">4</button></div></div>
+<div><label>螺旋方向</label><div class="row" id="hand"><button data-v="1">正向</button><button data-v="-1">反向</button></div></div>
+</div>
+<div class="note"><label>相邻股峰间距<output id="spacing"></output></label><p>同一股转一圈走过完整捻距。沿直绳看相邻凸纹，间距等于捻距除以股数。</p><p>外径固定 <strong>7.87 mm</strong>，取自大腿机位横绳。捻距和槽深是试验值。</p></div>
+</aside></div>
+<footer><p><b>先看侧光。</b> 把灯从上方移到下方。A 的斜纹明暗固定，B、C 的股峰和股谷随光转动。</p><p><b>再看边缘。</b> 改变槽深，对比 B 和 C 的外沿。C 是高密度采样的连续曲面，示意近景可以达到的轮廓。</p><p><b>最后看滑移。</b> 纹路、细丝和轮廓用同一材料位置求值。示意未模拟角色、阴影投射或 HDRP 的具体光照模型。</p></footer>
+</main>
+<script>
+"use strict";
+// Local, orthographic study of a straight section. X is length, Y is up, Z faces the eye.
+const TAU=2*Math.PI, R=3.936;
+const {sin,cos,sqrt,abs,max,min,pow,exp}=Math;
+const pxPerMm=17, samples=256;
+function render(canvas,mode,s){
+  const w=canvas.width,h=canvas.height,ctx=canvas.getContext("2d");
+  const out=ctx.createImageData(w,h),rgba=out.data;
+  const a=s.light*TAU/360, lx=-.36,ly=sin(a)*.933,lz=cos(a)*.933;
+  const inv=1/Math.hypot(lx,ly,lz+1),hx=lx*inv,hy=ly*inv,hz=(lz+1)*inv;
+  const k=s.hand*TAU/s.pitch, lobes=s.plies, deep=s.depth*.01;
+  const front=new Float32Array(h), angle=new Float32Array(h);
+  const half=h/2, radius=R*pxPerMm;
+  const at=t=>R*(1-deep*pow((1-cos(lobes*t))*.5,3));
+  const fibers=mode>0;
+  const grain=(x,y)=>{let f=Math.imul(x,374761393)+Math.imul(y,668265263);f=Math.imul(f^(f>>>13),1274126177);return ((f^(f>>>16))>>>0)/4294967296-.5};
+  for(let ix=0;ix<w;ix++){
+    const u=(ix-w/2)/pxPerMm-s.feed, phase=k*u;
+    // Sample the actual corrugated profile in C. Keep only the closest
+    // front-facing surface at each pixel, including the folds near silhouettes.
+    front.fill(-1e6);
+    if(mode===2){
+      let lastY=half,lastZ=-at(-Math.PI-phase);
+      for(let j=1;j<=samples;j++){
+        const th=TAU*(j/samples-.5), r=at(th-phase);
+        const y=half-r*pxPerMm*sin(th),z=r*cos(th);
+        for(let iy=Math.ceil(y-.5);iy<lastY-.5;iy++){
+          const q=(iy+.5-y)/(lastY-y);
+          const f=z+(lastZ-z)*q;
+          if(f>front[iy]){front[iy]=f; angle[iy]=th-q*TAU/samples}
+        }
+        lastY=y;lastZ=z;
+      }
+    }
+    for(let iy=Math.floor(half-radius);iy<half+radius;iy++){
+      const v=(half-iy-.5)/radius;
+      if(mode===2 ? front[iy] < -R : abs(v)>1)continue;
+      const th=mode===2?angle[iy]:Math.asin(v),sy=sin(th),sz=cos(th);
+      const t=th-phase,p=lobes*t, groove=.5-.5*cos(p);
+      const g=groove*groove, r=at(t);
+      const dr=fibers?-1.5*lobes*R*deep*g*sin(p):0;
+      const bend=sin(11*t+u*.35)*.35+sin(7*t-u*.7)*.18;
+      const streak=sin(59*t+s.hand*u*.74+1.7*bend)*.46+sin(102*t+u*1.03+2*bend)*.34+sin(41*t+u*.65)*.2;
+      const dust=grain(Math.floor(u*15),iy);
+      const slope=dr/r+(fibers ? .093*streak+.042*dust:0);
+      let nx=fibers?k*dr:0, ny=sy-slope*sz, nz=sz+slope*sy;
+      const invN=1/sqrt(nx*nx+ny*ny+nz*nz);nx*=invN;ny*=invN;nz*=invN;
+      const nl=max(0,nx*lx+ny*ly+nz*lz);
+      const nh=max(0,nx*hx+ny*hy+nz*hz);
+      // The macro fiber direction follows constant helical phase. Use a
+      // deliberately simple elongated highlight for the comparison.
+      const rate=k*r, ht=(hx+rate*(sz*hy-sy*hz))/sqrt(1+rate*rate);
+      const spec=fibers?.38*exp(-7*max(0,1-nh*nh)-37*ht*ht):.13*pow(nh,16);
+      const occlusion=1-min(.75,deep*(fibers?2.95:2.2))*g*groove;
+      const albedo=(fibers?1+.088*streak+.07*dust:1+.025*streak)*(1+.022*sin(3*t));
+      const sheen=fibers?.075*pow(1-max(0,nz),3):0;
+      const energy=occlusion*albedo*(.20+.76*nl+.055*sy+spec+sheen);
+      const b=Math.sqrt(max(0,energy)),i=(iy*w+ix)*4;
+      rgba[i]=225*b+9;rgba[i+1]=164*b+11+spec*14;rgba[i+2]=99*b+13+spec*26;rgba[i+3]=255;
+    }
+  }
+  ctx.putImageData(out,0,0);
+  if(mode===2){
+    // Sparse contour wisps, anchored in material coordinates.
+    ctx.lineCap="round";ctx.lineWidth=.9;
+    for(let i=-210;i<210;i++){
+      let u=i*.23+grain(i,20)*.19, x=w/2+(u+s.feed)*pxPerMm;
+      if(x< -30||x>w+30)continue;
+      const sign=grain(i,0)>0?1:-1;
+      const y=half-sign*pxPerMm*at(sign*Math.PI*.5-k*u);
+      const len=8+grain(i,3)*16, rise=6+grain(i,5)*9;
+      ctx.strokeStyle="rgba(249,211,156,"+(.26+.25*grain(i,4))+")";
+      ctx.beginPath();ctx.moveTo(x,y+sign*1.7);
+      ctx.quadraticCurveTo(x+len*.45,y-sign*rise,x+len,y-sign*rise*(i%3?.2:.96));
+      ctx.stroke();
+    }
+  }
+}
+const $=id=>document.getElementById(id), surfaces=[...document.querySelectorAll("canvas")];
+const state={plies:3,hand:1};let queued=false;
+function refresh(){
+  for(const id of ["light","pitch","depth","feed"])state[id]=Number($(id).value);
+  $("lval").value=state.light+"°";$("pval").value=state.pitch+" mm";
+  $("dval").value=state.depth+"%";$("fval").value=state.feed.toFixed(1)+" mm";
+  $("spacing").value=(state.pitch/state.plies).toFixed(1)+" mm";
+  for(const id of ["plies","hand"])for(const b of $(id).children)b.setAttribute("aria-pressed",Number(b.dataset.v)===state[id]);
+  if(queued)return;
+  queued=true;requestAnimationFrame(()=>{surfaces.forEach((c,i)=>render(c,i,state));queued=false});
+}
+for(const id of ["plies","hand"])for(const b of $(id).children)b.onclick=()=>{state[id]=Number(b.dataset.v);refresh()};
+for(const input of document.querySelectorAll("aside input"))input.oninput=refresh;
+$("reset").onclick=()=>{state.plies=3;state.hand=1;for(const input of document.querySelectorAll("aside input"))input.value=input.defaultValue;refresh()};
+const labels={Twill:"原贴图",Fiber:"纤维着色",Plies:"三股起伏",Previous:"旧版麻绳 · 开启毛羽",Close:"新版麻绳 · 关闭毛羽",Flyaways:"新版麻绳 · 开启毛羽",Bare:"常规 · 关闭毛羽",Normal:"常规 · 开启毛羽"};
+$("split").oninput=()=>{ $("wipe").style.setProperty("--split",$("split").value+"%") };
+function setImage(image,label,mode){
+  $(image).src="RopeLab-Flax-"+mode+".png";
+  $(label).textContent=$(image).alt=labels[mode];
+}
+for(const b of $("pair").children)b.onclick=()=>{
+  for(const item of $("pair").children)item.setAttribute("aria-pressed",item===b);
+  setImage("before","leftName",b.dataset.left);
+  setImage("after","rightName",b.dataset.right);
+};
+refresh();
+</script>
+</html>

@@ -31,6 +31,7 @@ namespace Forest.RopeLab
         readonly float pitchMetres;
         const int FineHalf = Half+ShoulderEdges*(Detail-1);
         public bool Sleeping { get; private set; }
+        int solveBudget = 8;
         int stableTicks;
         Vector3 relativeCentre;
         Quaternion relativeFrame;
@@ -72,17 +73,26 @@ namespace Forest.RopeLab
             var parameters = new float4(loop.takeUp,loop.bandTakeUp,loop.bending,loop.friction);
             var s = loop.dynamics;
             var last = World.Stats;
-            bool reset = !loop.allowSleep || Band.Rope == null || solver.Dragging ||
+            float movementSq = (relativeCentre-centre).sqrMagnitude;
+            float rotationSq = (Components(rotation)-Components(relativeFrame)).sqrMagnitude;
+            bool changing = !loop.allowSleep || Band.Rope == null || solver.Dragging ||
                 Band.Rope.Held || Ties.Rope.Held || loop.Pressure != priorTightness ||
-                Mathf.Abs(load-priorLoad) > .0005f || (relativeCentre-centre).sqrMagnitude > 4e-10f ||
-                (Components(rotation)-Components(relativeFrame)).sqrMagnitude > 1e-8f ||
+                Mathf.Abs(load-priorLoad) > .0005f ||
                 math.any(parameters != tuning) || priorSettings.iterations != s.iterations ||
                 priorSettings.staticFriction != s.staticFriction || priorSettings.dynamicFriction != s.dynamicFriction ||
                 priorSettings.memory != s.memory || priorSettings.bending != s.bending ||
                 priorSettings.minBendRadii != s.minBendRadii || priorSettings.twist != s.twist ||
                 priorSettings.strainLimit != s.strainLimit || last.invalid > 0 || last.rollbacks > 0 ||
-                last.peakMotion > .02f*a.Pitch || last.peakOverlap > .05f*a.Pitch ||
+                last.peakOverlap > .05f*a.Pitch ||
                 Band.Rope.Budget.Granted != 0 || Ties.Rope.Budget.Granted != 0;
+            // Idle animation keeps waking the anchors. Budget one solve for a
+            // small change (5% of the pitch and about 0.23 degrees), two for
+            // motion or input. Material, pressure and joint clocks are unchanged.
+            float smallMotion = .05f*a.Pitch;
+            solveBudget = changing || loop.testMotion || movementSq > smallMotion*smallMotion ||
+                rotationSq > 4e-6f || last.peakMotion > smallMotion ? 2 : 1;
+            bool reset = changing || movementSq > 4e-10f || rotationSq > 1e-8f ||
+                last.peakMotion > .02f*a.Pitch;
             if (reset)
             {
                 relativeCentre = centre;
@@ -246,7 +256,7 @@ namespace Forest.RopeLab
                     Ties.Rope.Step(Ties.Rope.Budget.Fitted*(1-takeUp*tightness),step,friction,tightness);
                 }
             }
-            gather.Advance(dt,tightness,shift,takeUp,bending,friction,Band?.Rope,Ties?.Rope);
+            gather.Advance(dt,tightness,shift,takeUp,bending,friction,Band?.Rope,Ties?.Rope,solveBudget);
             for (int s = 0; s < RopeGatherSolver.Spans; s++)
             {
                 for (int i = 0; i < RopeGatherSolver.SpanNodes; i++)
@@ -270,7 +280,7 @@ namespace Forest.RopeLab
                 Ties.Update(smoothTies,gather,pitch,World,Band,across);
                 if (World != null)
                 {
-                    World.Advance(dt,dynamics,middle,frame);
+                    World.Advance(dt,dynamics,middle,frame,solveBudget);
                     Band.ReadSolved(World,0);
                     Ties.ReadSolved(World,1);
                 }
@@ -353,17 +363,21 @@ namespace Forest.RopeLab
             float Exit(int sign)
             {
                 Vector3 target = inv*(center+sign*depth);
-                float last = 0;
+                // A sampled stocking profile can have several grazing points. Taking
+                // the first sign change jumps over whole edges as the leg sways.
+                // Integrate the exposed fraction instead, softening the silhouette
+                // over a rope radius. This is continuous in the pose, with no lag.
+                float exit = Cut;
                 for (int i = Cut; i <= MaxCut; i++)
                 {
                     int k = sign*i;
                     Vector3 tangent = section.Surface(Rows/2,k+1,pressure)-section.Surface(Rows/2,k-1,pressure);
                     Vector3 normal = Vector3.Cross(tangent,Vector3.forward).normalized;
                     float d = Vector3.Dot(target-section.Surface(Rows/2,k,pressure),normal)-radius;
-                    if (d <= 0) return i == Cut ? Cut : i-1+last/(last-d);
-                    last = d;
+                    float exposed = Mathf.SmoothStep(0,1,Mathf.InverseLerp(-radius,radius,d));
+                    exit += (i == Cut || i == MaxCut ? .5f : 1f)*exposed;
                 }
-                return MaxCut;
+                return exit;
             }
             return new Vector2(Exit(1),RopeSection.Samples-Exit(-1));
         }

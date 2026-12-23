@@ -213,7 +213,7 @@ namespace Forest.Ropes
 
         public void Advance(float dt, RopeDynamics settings) => Advance(dt,settings,0,Unity.Mathematics.quaternion.identity);
 
-        public void Advance(float dt, RopeDynamics settings, float3 origin, quaternion frame)
+        public void Advance(float dt, RopeDynamics settings, float3 origin, quaternion frame, int maxTicks = 8)
         {
             if (!(dt >= 0 && isfinite(dt)) || !all(isfinite(origin)) || !all(isfinite(frame.value)) ||
                 lengthsq(frame.value) < 1e-8f) throw new ArgumentOutOfRangeException();
@@ -221,8 +221,11 @@ namespace Forest.Ropes
             remainder += dt;
             int count = (int)floor(min(remainder,1000f)/Tick);
             remainder = remainder < 1000 ? max(0,remainder-count*Tick) : 0;
-            solver.ticks = min(seeded ? count : max(1,count),8);
-            solver.dropped = max(0,count-8);
+            // Consume the whole backlog, retaining only the fractional tick. The
+            // last prediction interpolates all the way to the latest staged pose.
+            int budget = clamp(maxTicks,1,8);
+            solver.ticks = min(seeded ? count : max(1,count),budget);
+            solver.dropped = max(0,count-budget);
             solver.seed = !seeded;
             solver.origin = origin;
             solver.frame = normalize(frame);

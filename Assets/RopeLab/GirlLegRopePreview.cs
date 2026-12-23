@@ -30,10 +30,15 @@ public sealed class GirlLegRopePreview : MonoBehaviour
     LegRopeLoop loop;
     int fittedLeg = -1;
     Camera view;
+    Unity.Cinemachine.CinemachineCamera detailRig;
+    Quaternion savedRotation;
+    float savedFov;
     bool savedInput, ownsInput, calf, debug;
     readonly Vector2[] spans = new Vector2[RopeGatherSolver.Spans];
     readonly Vector2[] ring = new Vector2[RopeGatherSolver.RingNodes];
     float halfSpan, approach, frontSign;
+    float sampleTime, frameMs;
+    int sampledFrames;
     public RopeSimulationDriver Rope => rope;
     public bool Calf => calf;
 
@@ -137,6 +142,7 @@ public sealed class GirlLegRopePreview : MonoBehaviour
         {
             loop = gameObject.AddComponent<LegRopeLoop>();
             FitLoop();
+            loop.detailCamera = view;
             return;
         }
         var rig = gameObject.AddComponent<CharacterRopeRig>();
@@ -207,6 +213,7 @@ public sealed class GirlLegRopePreview : MonoBehaviour
 
     void FitLoop()
     {
+        RestoreCloseup();
         loop.RestorePose();
         int i = SelectedLeg;
         calf = i >= 2;
@@ -263,8 +270,29 @@ public sealed class GirlLegRopePreview : MonoBehaviour
         ownsInput = true;
     }
 
+    void ToggleCloseup()
+    {
+        if (detailRig) { RestoreCloseup(); return; }
+        if (!views || !loop || !loop.Paired) return;
+        detailRig = calf ? views.secondCamera : views.firstCamera;
+        if (!detailRig) return;
+        savedRotation = detailRig.transform.localRotation;
+        savedFov = detailRig.Lens.FieldOfView;
+        detailRig.transform.LookAt(loop.Center,detailRig.transform.up);
+        detailRig.Lens.FieldOfView = Mathf.Max(1,savedFov/3.4f);
+    }
+
+    void RestoreCloseup()
+    {
+        if (!detailRig) return;
+        detailRig.Lens.FieldOfView = savedFov;
+        detailRig.transform.localRotation = savedRotation;
+        detailRig = null;
+    }
+
     void OnDisable()
     {
+        RestoreCloseup();
         pointer.Release(rope);
         if (ownsInput && pull) pull.enableMouseInput = savedInput;
         ownsInput = false;
@@ -297,6 +325,18 @@ public sealed class GirlLegRopePreview : MonoBehaviour
                 if (loop.Paired && keys.dKey.wasPressedThisFrame) debug = !debug;
                 if (loop.Paired && keys.vKey.wasPressedThisFrame) loop.continuous = !loop.continuous;
                 if (loop.Continuous && keys.kKey.wasPressedThisFrame) loop.segmentDynamics = !loop.segmentDynamics;
+                if (loop.Continuous && keys.bKey.wasPressedThisFrame)
+                {
+                    loop.automaticDetail = false;
+                    loop.finish = (RopeFinish)(((int)loop.finish+1)%3);
+                }
+                if (loop.Continuous && keys.lKey.wasPressedThisFrame)
+                {
+                    loop.finish = RopeFinish.Plies;
+                    loop.automaticDetail = !loop.automaticDetail;
+                }
+                if (loop.Continuous && keys.fKey.wasPressedThisFrame) loop.showFlyaways = !loop.showFlyaways;
+                if (loop.Continuous && keys.cKey.wasPressedThisFrame) ToggleCloseup();
                 if (loop.Paired && keys.tKey.wasPressedThisFrame && loop.Continuous) loop.heatMap = !loop.heatMap;
                 if (keys.spaceKey.wasPressedThisFrame) loop.released = !loop.released;
                 if (keys.hKey.wasPressedThisFrame) loop.hideRope = !loop.hideRope;
@@ -345,6 +385,17 @@ public sealed class GirlLegRopePreview : MonoBehaviour
                 catch { StopTest(); throw; }
             }
             loop.Advance(Time.deltaTime);
+            if (loop.FullContact)
+            {
+                sampleTime += Time.unscaledDeltaTime;
+                sampledFrames++;
+                if (sampleTime >= .5f)
+                {
+                    frameMs = 1000*sampleTime/sampledFrames;
+                    sampledFrames = 0;
+                    sampleTime = 0;
+                }
+            }
             return;
         }
         if (calf != (views && views.CurrentView == 1)) ResetSpan();
@@ -420,7 +471,8 @@ public sealed class GirlLegRopePreview : MonoBehaviour
             string path = !loop.Paired ? "" : loop.Continuous ?
                 "\nV continuous → closed    Shift + drag along rope    T strain" : "\nV closed → continuous";
             if (loop.Continuous) path += loop.FullContact ? "    K full" : "    K guide";
-            GUI.Box(new Rect((Screen.width-554)*.5f,12,554,loop.Paired ? 98 : 45),
+            if (loop.Continuous) path += $"\nC {(detailRig ? "return" : "close-up")}    L {(loop.automaticDetail ? "auto" : "manual")}    B {loop.DisplayedFinish}    F fibers {(loop.showFlyaways ? "on" : "off")}    {loop.FlyawayCount} strands";
+            GUI.Box(new Rect((Screen.width-554)*.5f,12,554,loop.Continuous ? 104 : loop.Paired ? 98 : 45),
                 $"{label} {(calf ? "calf" : "thigh")}    Pressure {loop.Pressure:P0}    [ ] adjust    Space release/tighten\n{info}H show/hide rope    R refit    Backspace exit{path}");
             if (loop.Continuous && loop.heatMap)
             {
@@ -431,7 +483,9 @@ public sealed class GirlLegRopePreview : MonoBehaviour
             if (loop.FullContact && (debug || loop.heatMap))
             {
                 var s = loop.ContactStats;
-                GUI.Box(new Rect(12,118,270,112),
+                string timing = frameMs > 0 ? $"{1000/frameMs:F0} FPS    {frameMs:F1} ms/frame" : "Sampling...";
+                GUI.Box(new Rect(12,118,270,132),
+                    $"{timing}    {s.ticks} steps\n"+
                     $"{(loop.Sleeping ? "Rest" : "Live")}  {loop.ContactTime:F2} ms    {s.pairs} pairs    {s.longEdges} long\n"+
                     $"Self {s.self}    Between {s.between}    Kept {s.retained}\n"+
                     $"Stick {s.sticking}    Slide {s.sliding}    CCD {s.impacts}/{s.sweeps}\n"+

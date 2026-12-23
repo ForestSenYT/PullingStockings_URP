@@ -410,6 +410,26 @@ namespace Forest.Ropes.Tests
         }
 
         [Test]
+        public void LimitedCatchupReachesCurrentPoseAndKeepsOnlyTheFractionalTick()
+        {
+            using var world = new RopeContactWorld(new RopeStrand(2,R,false,0));
+            using var path = Points(float3(0,0,0),float3(.03f,0,0));
+            world.Stage(0,path);
+            world.Advance(Tick,RopeDynamics.Default);
+            Translate(path,float3(0,.002f,0));
+            world.Stage(0,path);
+            world.Advance(10.5f*Tick,RopeDynamics.Default,0,Unity.Mathematics.quaternion.identity,1);
+            Assert.AreEqual(1,world.Stats.ticks);
+            Assert.AreEqual(9,world.Stats.droppedTicks);
+            Assert.Less(distance(path[0],world.Position(0)),1e-7f);
+            world.Advance(.25f*Tick,RopeDynamics.Default);
+            Assert.AreEqual(0,world.Stats.ticks);
+            Assert.AreEqual(0,world.Stats.droppedTicks);
+            world.Advance(.5f*Tick,RopeDynamics.Default);
+            Assert.AreEqual(1,world.Stats.ticks);
+        }
+
+        [Test]
         public void WarmWorldReusesBuffersAndLimitsCatchup()
         {
             using var world = new RopeContactWorld(new RopeStrand(2,R),new RopeStrand(2,R,false,0));

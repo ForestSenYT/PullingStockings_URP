@@ -156,13 +156,14 @@ namespace Forest.Ropes
         }
 
         public void Advance(float dt, float pressure, float3 tieShift, float takeUp, float bending, float friction,
-            RopeInstance band = null, RopeInstance ties = null)
+            RopeInstance band = null, RopeInstance ties = null, int maxTicks = 8)
         {
             if (!seeded) Seed();
             remainder += clamp(dt,0,8*Step);
             int ticks = (int)floor(remainder/Step);
             if (ticks == 0) return;
             remainder -= ticks*Step;
+            ticks = min(ticks,clamp(maxTicks,1,8));
             for (int i = 0; i < RopeBundleSolver.Rows; i++)
                 turnScale[i] = band?.Scale(i) ?? 1;
             for (int i = 0; i < Rings; i++)
